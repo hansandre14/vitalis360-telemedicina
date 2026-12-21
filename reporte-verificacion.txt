@@ -1,0 +1,57 @@
+REPORTE DE VERIFICACIÓN DEL PROYECTO
+Carpeta: D:\OCTAVO SEMESTRE SISTEMAS\COMERCIO\TELEMEDICINA FRONTEND
+Fecha:   12/11/2026, 7:57:02 a. m.
+Node:    v24.21.0
+
+0. Repositorio y autoría (Git)
+------------------------------
+  [X]  La carpeta no es un repositorio Git (no hay historial que revisar).
+  [OK] .gitignore incluye node_modules y .env.
+
+Estructura detectada
+--------------------
+       package.json en backend: bcryptjs, cors, dotenv, express, express-validator, jsonwebtoken, mysql2
+       package.json en (raíz): react, react-dom, react-router-dom, vite
+
+1. Versión 1 — Frontend en React
+--------------------------------
+  [OK] Proyecto React en (raíz)
+  [OK] 8 archivos de componentes (.jsx/.tsx).
+  [!]  Archivo muy grande (306 líneas): src/pages/Login.jsx. Probablemente debería dividirse.
+  [OK] useState usado 38 veces.
+  [OK] useEffect usado 8 veces.
+  [OK] React Router instalado; 6 rutas <Route> encontradas.
+  [OK] 6 formularios <form>.
+  [OK] Hay reglas responsive (@media o clases sm:/md:/lg:).
+       Compilando el frontend (npm run build)...
+  [OK] npm run build terminó sin errores.
+
+2. Versión 2 — Backend con API REST
+-----------------------------------
+  [OK] Backend en backend
+  [OK] Rutas: GET 5 · POST 5 · PUT/PATCH 1 · DELETE 1
+  [OK] CORS configurado (paquete cors o cabecera manual).
+  [OK] 6 archivos del frontend consumen la API (fetch/axios).
+  [OK] Backend organizado: 1 archivos de rutas/controladores.
+  [OK] El puerto se toma de process.env.PORT.
+
+3. Versión 3 — Base de datos, login y seguridad
+-----------------------------------------------
+  [OK] Base de datos: mysql2
+  [OK] Contraseñas con hash (bcrypt/bcryptjs/argon2).
+  [OK] Autenticación con token o sesión (jsonwebtoken/express-session/passport).
+  [OK] El backend menciona roles 12 veces.
+  [OK] Validación de datos con librería (zod/joi/express-validator/yup).
+  [OK] No se detectaron consultas SQL armadas concatenando texto.
+
+4. Versión 4 — Despliegue y secretos
+------------------------------------
+  [OK] No se detectaron contraseñas ni claves escritas en el código.
+  [OK] El frontend no tiene localhost escrito de forma fija.
+  [OK] README.md con 224 palabras.
+  [OK] Hay archivos de configuración de despliegue (vercel.json, netlify.toml, _redirects, Dockerfile...).
+
+Resumen
+-------
+  25 correctos · 1 para revisar · 1 problemas
+  Este reporte orienta la revisión; la nota se decide viendo el sistema funcionar y con la defensa del estudiante.

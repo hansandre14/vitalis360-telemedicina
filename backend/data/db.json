@@ -1,0 +1,199 @@
+{
+  "specialties": [
+    "Todas",
+    "Medicina General",
+    "Pediatría",
+    "Dermatología",
+    "Cardiología",
+    "Psicología",
+    "Nutrición"
+  ],
+  "heroModules": [
+    {
+      "id": "clinico",
+      "label": "Atención Clínica",
+      "icon": "fa-heartbeat",
+      "title": "Estándares Clínicos Internacionales",
+      "features": [
+        "Historia clínica electrónica unificada del paciente.",
+        "Triaje médico inteligente previo a la teleconsulta.",
+        "Emisión de recetas médicas con firma digital colegiada."
+      ]
+    },
+    {
+      "id": "crm",
+      "label": "Acompañamiento 360°",
+      "icon": "fa-users",
+      "title": "Seguimiento Integral del Paciente",
+      "features": [
+        "Recordatorios automáticos de citas programadas.",
+        "Historial privado de consultas médico-paciente.",
+        "Alertas de control preventivo por especialidad."
+      ]
+    },
+    {
+      "id": "pagos",
+      "label": "Pagos Seguros",
+      "icon": "fa-credit-card",
+      "title": "Centro de Pagos y Cobertura EPS",
+      "features": [
+        "Pago instantáneo con Tarjetas Visa, Mastercard, Yape y Plin.",
+        "Validación de cobertura de seguros médicos y EPS en línea.",
+        "Emisión automática de Boleta o Factura Electrónica."
+      ]
+    },
+    {
+      "id": "triaje",
+      "label": "Teleconsulta IA",
+      "icon": "fa-comments",
+      "title": "Orientación Clínica en Tiempo Real",
+      "features": [
+        "Canal médico privado y confidencial con tu especialista.",
+        "Asistencia clínica inteligente enfocada 100% en salud.",
+        "Evaluación rápida de síntomas y lectura de análisis."
+      ]
+    }
+  ],
+  "suiteTabs": {
+    "clinica": [
+      {
+        "title": "Teleconsulta Especializada",
+        "icon": "fa-user-md",
+        "items": [
+          "Acceso sin tiempos de espera a médicos colegiados.",
+          "Evaluación clínica guiada por protocolos internacionales.",
+          "Cobertura nacional desde cualquier dispositivo."
+        ]
+      },
+      {
+        "title": "Expediente Médico Unificado",
+        "icon": "fa-file-medical",
+        "items": [
+          "Registro cronológico de diagnósticos y tratamientos.",
+          "Disponibilidad inmediata para interconsultas médicas.",
+          "Privacidad y confidencialidad de datos de salud."
+        ]
+      },
+      {
+        "title": "Monitoreo Post-Consulta",
+        "icon": "fa-notes-medical",
+        "items": [
+          "Sala de consulta para evolución de tratamiento.",
+          "Orientación sobre posología e indicaciones médicas.",
+          "Línea de asistencia al paciente las 24 horas."
+        ]
+      }
+    ],
+    "financiera": [
+      {
+        "title": "Reserva y Pago en Línea",
+        "icon": "fa-shopping-cart",
+        "items": [
+          "Agendamiento con validación de identidad RENIEC.",
+          "Tarifas transparentes por especialidad médica.",
+          "Confirmación inmediata en tu agenda personal."
+        ]
+      },
+      {
+        "title": "Múltiples Medios de Pago",
+        "icon": "fa-wallet",
+        "items": [
+          "Pago rápido con billeteras digitales (Yape y Plin).",
+          "Procesamiento seguro de tarjetas de crédito y débito.",
+          "Convenios activos con seguros privados y EPS (-80%)."
+        ]
+      },
+      {
+        "title": "Flexibilidad de Horarios",
+        "icon": "fa-sync-alt",
+        "items": [
+          "Reprogramación de fecha y hora sin recargos.",
+          "Cancelación flexible desde la bandeja Mis Citas.",
+          "Comprobantes electrónicos listos para descarga."
+        ]
+      }
+    ]
+  },
+  "journeySteps": [
+    {
+      "id": 1,
+      "step": "PASO 01",
+      "title": "Elección del Especialista",
+      "metricTitle": "ACCESO INMEDIATO",
+      "metricText": "Especialistas verificados en el Colegio Médico del Perú",
+      "badge": "STAFF MÉDICO ACREDITADO",
+      "heading": "Encuentra al especialista ideal para tu salud",
+      "description": "Explora nuestro directorio médico por especialidad y consulta los horarios de atención disponibles hoy.",
+      "bullets": [
+        "Médicos con colegiatura CMP activa y verificada.",
+        "Horarios y tarifas claras antes de reservar.",
+        "Agenda abierta de lunes a sábado."
+      ],
+      "monitorDoctor": "Dra. Elena Vargas",
+      "monitorSpec": "Medicina General • CMP 064821",
+      "monitorStatus": "CONSULTORIO DIGITAL DISPONIBLE",
+      "hr": "72 bpm",
+      "temp": "36.5 °C"
+    },
+    {
+      "id": 2,
+      "step": "PASO 02",
+      "title": "Identificación y Pago Seguro",
+      "metricTitle": "VALIDACIÓN AUTOMÁTICA",
+      "metricText": "Identificación rápida por DNI o documento extranjero",
+      "badge": "PASARELA CERTIFICADA",
+      "heading": "Reserva tu cita con total seguridad",
+      "description": "Ingresa tu documento de identidad, elige tu horario preferido y abona tu consulta con tarjeta, Yape/Plin o tu seguro EPS.",
+      "bullets": [
+        "Autocompletado de datos para pacientes con DNI peruano.",
+        "Soporte para Carnet de Extranjería y Pasaporte.",
+        "Emisión inmediata de Boleta o Factura Electrónica."
+      ],
+      "monitorDoctor": "Dr. Carlos Ruiz",
+      "monitorSpec": "Pediatría • CMP 058392",
+      "monitorStatus": "RESERVA Y COMPROBANTE EMITIDOS",
+      "hr": "76 bpm",
+      "temp": "36.7 °C"
+    },
+    {
+      "id": 3,
+      "step": "PASO 03",
+      "title": "Sala de Teleconsulta",
+      "metricTitle": "ATENCIÓN PERSONALIZADA",
+      "metricText": "Orientación médica asistida en tiempo real",
+      "badge": "CONSULTORIO EN LÍNEA",
+      "heading": "Conversa con tu médico desde donde estés",
+      "description": "Ingresa a la sala privada para describir tus síntomas, consultar sobre medicamentos o revisar tus resultados de laboratorio.",
+      "bullets": [
+        "Evaluación clínica enfocada 100% en tu salud.",
+        "Orientación sobre síntomas, signos de alarma y cuidados.",
+        "Historial clínico resguardado con confidencialidad."
+      ],
+      "monitorDoctor": "Dra. Sofía Mendoza",
+      "monitorSpec": "Dermatología • CMP 071204",
+      "monitorStatus": "PACIENTE EN ATENCIÓN ACTIVA",
+      "hr": "74 bpm",
+      "temp": "36.6 °C"
+    },
+    {
+      "id": 4,
+      "step": "PASO 04",
+      "title": "Indicaciones y Seguimiento",
+      "metricTitle": "CONTINUIDAD MÉDICA",
+      "metricText": "98% de pacientes satisfechos con su evolución",
+      "badge": "GESTIÓN DEL PACIENTE",
+      "heading": "Controla tus citas y evolución desde tu cuenta",
+      "description": "Revisa tus teleconsultas agendadas, reprograma tus horarios cuando lo necesites o retoma la comunicación con tu médico.",
+      "bullets": [
+        "Acceso permanente a tus citas y comprobantes de pago.",
+        "Reprogramación sencilla de fecha y hora en un clic.",
+        "Acompañamiento médico continuo post-consulta."
+      ],
+      "monitorDoctor": "Dr. Jorge Cárdenas",
+      "monitorSpec": "Cardiología • CMP 049110",
+      "monitorStatus": "INDICACIONES MÉDICAS EMITIDAS",
+      "hr": "70 bpm",
+      "temp": "36.4 °C"
+    }
+  ]
+}
