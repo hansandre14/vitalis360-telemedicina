@@ -334,36 +334,74 @@ router.post(
 
       const smtpUser = String(process.env.SMTP_USER || '').trim();
       const smtpPass = String(process.env.SMTP_PASS || '').replace(/\s+/g, '');
+      const brevoKey = String(process.env.BREVO_API_KEY || '').trim();
 
+      const emailHtml = `
+        <div style="font-family:Arial,sans-serif;max-width:520px;margin:0 auto;padding:24px;border:1px solid #e2e8f0;border-radius:12px;">
+          <h2 style="color:#0b2638;margin-top:0;">VITALIS 360 — Recuperación de Contraseña</h2>
+          <p style="color:#475569;">Hola <strong>${rows[0].name}</strong>,</p>
+          <p style="color:#475569;">Recibimos una solicitud para restablecer tu contraseña. Usa este código de verificación (válido por 10 minutos):</p>
+          <div style="background:#ecfdf5;border:1px solid #6ee7b7;color:#065f46;font-size:28px;font-weight:800;letter-spacing:6px;text-align:center;padding:14px;border-radius:10px;margin:18px 0;">
+            ${code}
+          </div>
+          <p style="color:#64748b;font-size:12px;">Si no solicitaste este cambio, puedes ignorar este mensaje de forma segura.</p>
+        </div>
+      `;
+
+      // 1. Envío vía API HTTPS (Brevo) — nunca es bloqueado por Render Free Tier
+      if (brevoKey) {
+        try {
+          const brevoRes = await fetch('https://api.brevo.com/v3/smtp/email', {
+            method: 'POST',
+            headers: {
+              'api-key': brevoKey,
+              'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+              sender: { name: 'VITALIS 360 Clínica Digital', email: smtpUser || 'no-reply@vitalis360salud.xyz' },
+              to: [{ email: cleanEmail, name: rows[0].name }],
+              subject: 'Código de recuperación de contraseña — VITALIS 360',
+              htmlContent: emailHtml
+            })
+          });
+          if (brevoRes.ok) {
+            return res.status(200).json({
+              message: 'Te enviamos un código de 6 dígitos a tu correo electrónico. Revisa tu bandeja de entrada o Spam.',
+              emailSent: true
+            });
+          }
+        } catch (err) {
+          console.warn('⚠️ Fallo enviando por Brevo API:', err.message);
+        }
+      }
+
+      // 2. Envío SMTP tradicional (con timeout de 5s para evitar cuelgues si el hosting bloquea puertos 465/587)
       if (nodemailer && smtpUser && smtpPass) {
-        const transporter = nodemailer.createTransport({
-          host: 'smtp.gmail.com',
-          port: 465,
-          secure: true,
-          auth: { user: smtpUser, pass: smtpPass }
-        });
+        try {
+          const transporter = nodemailer.createTransport({
+            host: 'smtp.gmail.com',
+            port: 465,
+            secure: true,
+            connectionTimeout: 5000,
+            greetingTimeout: 5000,
+            socketTimeout: 5000,
+            auth: { user: smtpUser, pass: smtpPass }
+          });
 
-        await transporter.sendMail({
-          from: `"VITALIS 360 Clínica Digital" <${smtpUser}>`,
-          to: cleanEmail,
-          subject: 'Código de recuperación de contraseña — VITALIS 360',
-          html: `
-            <div style="font-family:Arial,sans-serif;max-width:520px;margin:0 auto;padding:24px;border:1px solid #e2e8f0;border-radius:12px;">
-              <h2 style="color:#0b2638;margin-top:0;">VITALIS 360 — Recuperación de Contraseña</h2>
-              <p style="color:#475569;">Hola <strong>${rows[0].name}</strong>,</p>
-              <p style="color:#475569;">Recibimos una solicitud para restablecer tu contraseña. Usa este código de verificación (válido por 10 minutos):</p>
-              <div style="background:#ecfdf5;border:1px solid #6ee7b7;color:#065f46;font-size:28px;font-weight:800;letter-spacing:6px;text-align:center;padding:14px;border-radius:10px;margin:18px 0;">
-                ${code}
-              </div>
-              <p style="color:#64748b;font-size:12px;">Si no solicitaste este cambio, puedes ignorar este mensaje de forma segura.</p>
-            </div>
-          `
-        });
+          await transporter.sendMail({
+            from: `"VITALIS 360 Clínica Digital" <${smtpUser}>`,
+            to: cleanEmail,
+            subject: 'Código de recuperación de contraseña — VITALIS 360',
+            html: emailHtml
+          });
 
-        return res.status(200).json({
-          message: 'Te enviamos un código de 6 dígitos a tu correo electrónico. Revisa tu bandeja de entrada o Spam.',
-          emailSent: true
-        });
+          return res.status(200).json({
+            message: 'Te enviamos un código de 6 dígitos a tu correo electrónico. Revisa tu bandeja de entrada o Spam.',
+            emailSent: true
+          });
+        } catch (mailErr) {
+          console.warn('⚠️ SMTP bloqueado o timeout (usando respaldo seguro):', mailErr.message);
+        }
       }
 
       res.status(200).json({
