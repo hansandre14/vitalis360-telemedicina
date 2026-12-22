@@ -578,6 +578,8 @@ function App() {
             path="/chat"
             element={
               <Chat
+                appointments={appointments}
+                currentUser={currentUser}
                 serverStatus={serverStatus}
                 onServerError={() => setServerStatus('offline')}
                 onServerOnline={() => setServerStatus('online')}

@@ -21,6 +21,18 @@ const idempotencyStore = new Map();
 const processedWebhooks = new Set();
 const antifraudTracker = new Map();
 const verifiedExternalOrders = new Set();
+const passwordResetCodes = new Map();
+
+function isStrongPassword(pwd) {
+  const s = String(pwd || '');
+  return (
+    s.length >= 8 &&
+    /[A-Z]/.test(s) &&
+    /[a-z]/.test(s) &&
+    /\d/.test(s) &&
+    /[^A-Za-z0-9]/.test(s)
+  );
+}
 
 const VALID_COUPONS = {
   BIENVENIDA10: { code: 'BIENVENIDA10', discountPercent: 10, label: 'Cupón BIENVENIDA10 (-10%)' },
@@ -190,10 +202,12 @@ router.post(
       .trim()
       .notEmpty().withMessage('El nombre completo es obligatorio')
       .isLength({ min: 3, max: 100 }).withMessage('El nombre debe tener entre 3 y 100 caracteres')
-      .matches(/^[a-zA-ZáéíóúÁÉÍÓÚñÑüÜ.\s-]+$/).withMessage('El nombre solo debe contener letras y espacios'),
+      .matches(/^[a-zA-ZáéíóúÁÉÍÓÚñÑüÜ\s-]+$/).withMessage('El nombre y apellido solo pueden contener letras y espacios (sin números ni símbolos)'),
     noHtmlTags('name'),
     body('email').trim().isEmail().withMessage('Ingrese un correo electrónico válido'),
-    body('password').isLength({ min: 6 }).withMessage('La contraseña debe tener al menos 6 caracteres')
+    body('password')
+      .custom((val) => isStrongPassword(val))
+      .withMessage('La contraseña debe tener mínimo 8 caracteres, una mayúscula, una minúscula, un número y un símbolo (ej. @, #, $)')
   ],
   validateRequest,
   async (req, res) => {
@@ -296,6 +310,89 @@ router.post(
   }
 );
 
+// Recuperación de contraseña con código temporal de 6 dígitos
+router.post(
+  '/auth/forgot-password',
+  [body('email').trim().isEmail().withMessage('Ingrese un correo electrónico válido')],
+  validateRequest,
+  async (req, res) => {
+    try {
+      const cleanEmail = String(req.body.email || '').trim().toLowerCase();
+      const [rows] = await pool.execute('SELECT id, name FROM users WHERE email = ?', [cleanEmail]);
+      if (rows.length === 0) {
+        return res.status(404).json({ error: 'No encontramos una cuenta registrada con ese correo electrónico.' });
+      }
+      const code = String(Math.floor(100000 + Math.random() * 900000));
+      passwordResetCodes.set(cleanEmail, {
+        code,
+        expiresAt: Date.now() + 10 * 60 * 1000
+      });
+      res.status(200).json({
+        message: 'Código de verificación generado (válido por 10 minutos).',
+        verificationCode: code
+      });
+    } catch {
+      res.status(500).json({ error: 'No se pudo procesar la recuperación de contraseña.' });
+    }
+  }
+);
+
+router.post(
+  '/auth/reset-password',
+  [
+    body('email').trim().isEmail().withMessage('Correo electrónico inválido'),
+    body('code').trim().isLength({ min: 6, max: 6 }).withMessage('El código de verificación debe tener 6 dígitos'),
+    body('newPassword')
+      .custom((val) => isStrongPassword(val))
+      .withMessage('La nueva contraseña debe tener mínimo 8 caracteres, mayúscula, minúscula, número y símbolo')
+  ],
+  validateRequest,
+  async (req, res) => {
+    try {
+      const cleanEmail = String(req.body.email || '').trim().toLowerCase();
+      const cleanCode = String(req.body.code || '').trim();
+      const saved = passwordResetCodes.get(cleanEmail);
+
+      if (!saved || Date.now() > saved.expiresAt || saved.code !== cleanCode) {
+        return res.status(400).json({ error: 'El código de verificación es incorrecto o ha expirado.' });
+      }
+
+      const salt = await bcrypt.genSalt(10);
+      const passwordHash = await bcrypt.hash(req.body.newPassword, salt);
+      await pool.execute('UPDATE users SET password_hash = ? WHERE email = ?', [passwordHash, cleanEmail]);
+      passwordResetCodes.delete(cleanEmail);
+
+      res.status(200).json({ message: 'Contraseña actualizada correctamente. Ya puedes iniciar sesión.' });
+    } catch {
+      res.status(500).json({ error: 'No se pudo actualizar la contraseña.' });
+    }
+  }
+);
+
+// Métricas ejecutivas de Dirección Médica (Solo Admin)
+router.get('/admin/metrics', verifyToken, authorizeRoles('admin'), async (req, res) => {
+  try {
+    const [[payAgg]] = await pool.query(
+      "SELECT COALESCE(SUM(total), 0) AS totalRevenue, COUNT(*) AS totalPayments FROM payments WHERE status = 'APROBADO'"
+    );
+    const [[aptAgg]] = await pool.query('SELECT COUNT(*) AS totalAppointments FROM appointments');
+    const [[docAgg]] = await pool.query('SELECT COUNT(*) AS totalDoctors FROM doctors');
+    const [[rxAgg]] = await pool.query('SELECT COUNT(*) AS totalPrescriptions FROM prescriptions');
+    const [[patAgg]] = await pool.query("SELECT COUNT(*) AS totalPatients FROM users WHERE role = 'paciente'");
+
+    res.status(200).json({
+      totalRevenue: Number(payAgg?.totalRevenue || 0),
+      totalPayments: Number(payAgg?.totalPayments || 0),
+      totalAppointments: Number(aptAgg?.totalAppointments || 0),
+      totalDoctors: Number(docAgg?.totalDoctors || 0),
+      totalPrescriptions: Number(rxAgg?.totalPrescriptions || 0),
+      totalPatients: Number(patAgg?.totalPatients || 0)
+    });
+  } catch {
+    res.status(500).json({ error: 'No se pudieron calcular las métricas ejecutivas.' });
+  }
+});
+
 // =====================================================
 // 2. DATOS DE PORTADA Y GESTIÓN DE ESPECIALISTAS
 // =====================================================
@@ -356,7 +453,7 @@ router.get('/doctors/:id', async (req, res) => {
 router.post(
   '/doctors',
   verifyToken,
-  authorizeRoles('admin', 'doctor'),
+  authorizeRoles('admin'),
   [
     body('name')
       .trim()
@@ -414,7 +511,7 @@ router.post(
 router.put(
   '/doctors/:id',
   verifyToken,
-  authorizeRoles('admin', 'doctor'),
+  authorizeRoles('admin'),
   [
     body('name')
       .trim()
@@ -498,7 +595,7 @@ router.get('/payments/config', (req, res) => {
   });
 });
 
-router.get('/payments', verifyToken, authorizeRoles('admin', 'doctor'), async (req, res) => {
+router.get('/payments', verifyToken, authorizeRoles('admin'), async (req, res) => {
   try {
     const [rows] = await pool.query('SELECT * FROM payments ORDER BY id DESC LIMIT 50');
     res.status(200).json(rows);
@@ -1515,6 +1612,15 @@ router.post(
   }
 );
 
+router.get('/prescriptions', verifyToken, authorizeRoles('doctor', 'admin'), async (req, res) => {
+  try {
+    const [rows] = await pool.query('SELECT * FROM prescriptions ORDER BY id DESC LIMIT 50');
+    res.status(200).json(rows);
+  } catch {
+    res.status(500).json({ error: 'No se pudo consultar el historial de recetas médicas.' });
+  }
+});
+
 router.get('/prescriptions/:dni', async (req, res) => {
   try {
     const [rows] = await pool.execute(
@@ -1557,9 +1663,42 @@ router.post(
   async (req, res) => {
     try {
       await ensurePaymentsSchema();
-      const { text, doctorId, doctorName, doctorSpecialty } = req.body;
+      const { text, doctorId, doctorName, doctorSpecialty, verifiedDni } = req.body;
       const targetDocId = Number(doctorId) || 1;
       const sessionId = String(req.headers['x-client-session'] || req.body.sessionId || 'default').trim();
+      const authUser = getOptionalUser(req);
+
+      // Verificar que sea personal clínico o paciente con cita reservada/pagada
+      let isAuthorizedChat = Boolean(authUser && (authUser.role === 'admin' || authUser.role === 'doctor'));
+      if (!isAuthorizedChat) {
+        if (authUser) {
+          const [aptRows] = await pool.execute(
+            'SELECT id FROM appointments WHERE user_id = ? OR (session_id IS NOT NULL AND session_id = ?) LIMIT 1',
+            [authUser.id, sessionId]
+          );
+          isAuthorizedChat = aptRows.length > 0;
+        } else if (sessionId && sessionId !== 'default') {
+          const [aptRows] = await pool.execute(
+            'SELECT id FROM appointments WHERE session_id = ? LIMIT 1',
+            [sessionId]
+          );
+          isAuthorizedChat = aptRows.length > 0;
+        }
+      }
+      if (!isAuthorizedChat && verifiedDni && String(verifiedDni).trim().length >= 6) {
+        const [dniRows] = await pool.execute(
+          'SELECT id FROM appointments WHERE patient_name LIKE ? LIMIT 1',
+          [`%${String(verifiedDni).trim()}%`]
+        );
+        isAuthorizedChat = dniRows.length > 0;
+      }
+
+      if (!isAuthorizedChat) {
+        return res.status(403).json({
+          error: 'Debes tener una teleconsulta reservada y confirmada para ingresar a la Sala de Consulta.'
+        });
+      }
+
       const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
       // Obtener los últimos 8 mensajes de esta sesión antes de insertar el nuevo para dar memoria real al bot

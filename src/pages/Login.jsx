@@ -5,6 +5,18 @@ import { apiUrl, assetUrl } from '../utils/api';
 import './Login.css';
 
 const XSS_CHECK = /<\s*\/?\s*script|<|>|javascript:|onerror\s*=/i;
+const ONLY_NAME_CHARS = /^[a-zA-ZáéíóúÁÉÍÓÚñÑüÜ\s-]*$/;
+
+function evaluatePasswordRules(pwd) {
+  const s = String(pwd || '');
+  return {
+    minLen: s.length >= 8,
+    hasUpper: /[A-Z]/.test(s),
+    hasLower: /[a-z]/.test(s),
+    hasNumber: /\d/.test(s),
+    hasSymbol: /[^A-Za-z0-9]/.test(s)
+  };
+}
 
 const Login = ({
   currentUser,
@@ -15,21 +27,30 @@ const Login = ({
   onServerOnline
 }) => {
   const navigate = useNavigate();
-  const [isRegister, setIsRegister] = useState(false);
+  const [authMode, setAuthMode] = useState('login'); // 'login' | 'register' | 'forgot'
 
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [authLoading, setAuthLoading] = useState(false);
+
+  // Recuperación de contraseña (OTP)
+  const [forgotStep, setForgotStep] = useState(1); // 1: pedir código, 2: validar código y nueva clave
+  const [resetCode, setResetCode] = useState('');
+  const [issuedOtpPreview, setIssuedOtpPreview] = useState('');
 
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
   const [xssAlert, setXssAlert] = useState('');
 
-  const [adminTab, setAdminTab] = useState('staff'); // 'staff' | 'prescriptions' | 'payments' | 'accounts'
+  const [adminTab, setAdminTab] = useState('staff'); // Admin: 'staff' | 'payments' | 'accounts' ; Doctor: 'agenda' | 'prescriptions' | 'rx_history'
   const [doctorsList, setDoctorsList] = useState([]);
   const [paymentsList, setPaymentsList] = useState([]);
+  const [doctorAgenda, setDoctorAgenda] = useState([]);
+  const [rxHistoryList, setRxHistoryList] = useState([]);
+  const [adminMetrics, setAdminMetrics] = useState(null);
   const [loadingStaff, setLoadingStaff] = useState(false);
   const [savingDoc, setSavingDoc] = useState(false);
 
@@ -39,20 +60,25 @@ const Login = ({
   const [docPrice, setDocPrice] = useState('');
   const [docCmp, setDocCmp] = useState('');
 
-  // Estados de Emisión de Receta Electrónica (Solo Médicos / Dirección Médica)
+  // Emisión de Receta Electrónica (Médico CMP)
   const [rxPatientDni, setRxPatientDni] = useState('');
   const [rxPatientName, setRxPatientName] = useState('');
   const [rxDiagnosis, setRxDiagnosis] = useState('');
   const [rxMedications, setRxMedications] = useState('');
   const [rxIndications, setRxIndications] = useState('');
   const [savingRx, setSavingRx] = useState(false);
+  const [lastIssuedRx, setLastIssuedRx] = useState(null);
 
-  // Estados de Creación de Cuentas Institucionales (Solo Admin)
+  // Creación de Cuentas Institucionales (Solo Admin)
   const [staffAccName, setStaffAccName] = useState('');
   const [staffAccEmail, setStaffAccEmail] = useState('');
   const [staffAccPass, setStaffAccPass] = useState('');
   const [staffAccRole, setStaffAccRole] = useState('doctor');
   const [savingAcc, setSavingAcc] = useState(false);
+
+  const pwdRules = evaluatePasswordRules(password);
+  const isStrongPwd =
+    pwdRules.minLen && pwdRules.hasUpper && pwdRules.hasLower && pwdRules.hasNumber && pwdRules.hasSymbol;
 
   const validateSafeInput = (value, setter, fieldLabel) => {
     if (XSS_CHECK.test(value)) {
@@ -67,23 +93,59 @@ const Login = ({
     setter(value);
   };
 
-  const fetchStaffAndPayments = useCallback(async () => {
+  const handlePersonNameChange = (rawVal) => {
+    if (XSS_CHECK.test(rawVal)) {
+      validateSafeInput(rawVal, setName, 'Nombre y Apellidos');
+      return;
+    }
+    if (!ONLY_NAME_CHARS.test(rawVal)) {
+      setErrorMsg('El nombre y apellido solo permiten letras y espacios (sin números ni símbolos).');
+      const cleaned = rawVal.replace(/[^a-zA-ZáéíóúÁÉÍÓÚñÑüÜ\s-]/g, '');
+      setName(cleaned);
+      return;
+    }
+    setErrorMsg('');
+    setName(rawVal);
+  };
+
+  const fetchRoleWorkspace = useCallback(async () => {
+    if (!currentUser) return;
     setLoadingStaff(true);
     const token = localStorage.getItem('vitalis_token');
-    try {
-      const [docRes, payRes] = await Promise.all([
-        fetch(apiUrl('/api/doctors')),
-        fetch(apiUrl('/api/payments'), {
-          headers: token ? { Authorization: `Bearer ${token}` } : {}
-        })
-      ]);
-      if (!docRes.ok) throw new Error('Sincronizando directorio');
-      const docData = await docRes.json();
-      if (docData.doctors) setDoctorsList(docData.doctors);
+    const authHeaders = token ? { Authorization: `Bearer ${token}` } : {};
 
-      if (payRes.ok) {
-        const payData = await payRes.json();
-        if (Array.isArray(payData)) setPaymentsList(payData);
+    try {
+      if (currentUser.role === 'admin') {
+        const [docRes, payRes, metricsRes] = await Promise.all([
+          fetch(apiUrl('/api/doctors')),
+          fetch(apiUrl('/api/payments'), { headers: authHeaders }),
+          fetch(apiUrl('/api/admin/metrics'), { headers: authHeaders })
+        ]);
+        if (docRes.ok) {
+          const docData = await docRes.json();
+          if (docData.doctors) setDoctorsList(docData.doctors);
+        }
+        if (payRes.ok) {
+          const payData = await payRes.json();
+          if (Array.isArray(payData)) setPaymentsList(payData);
+        }
+        if (metricsRes.ok) {
+          const mData = await metricsRes.json();
+          setAdminMetrics(mData);
+        }
+      } else if (currentUser.role === 'doctor') {
+        const [aptRes, rxRes] = await Promise.all([
+          fetch(apiUrl('/api/appointments'), { headers: authHeaders }),
+          fetch(apiUrl('/api/prescriptions'), { headers: authHeaders })
+        ]);
+        if (aptRes.ok) {
+          const aptData = await aptRes.json();
+          if (Array.isArray(aptData)) setDoctorAgenda(aptData);
+        }
+        if (rxRes.ok) {
+          const rxData = await rxRes.json();
+          if (Array.isArray(rxData)) setRxHistoryList(rxData);
+        }
       }
       if (onServerOnline) onServerOnline();
     } catch {
@@ -92,25 +154,33 @@ const Login = ({
     } finally {
       setLoadingStaff(false);
     }
-  }, [onServerError, onServerOnline]);
+  }, [currentUser, onServerError, onServerOnline]);
 
   useEffect(() => {
-    if (currentUser && (currentUser.role === 'admin' || currentUser.role === 'doctor')) {
-      fetchStaffAndPayments();
+    if (currentUser?.role === 'admin') {
+      setAdminTab('staff');
+      fetchRoleWorkspace();
+    } else if (currentUser?.role === 'doctor') {
+      setAdminTab('agenda');
+      fetchRoleWorkspace();
     }
-  }, [currentUser, fetchStaffAndPayments]);
+  }, [currentUser, fetchRoleWorkspace]);
 
   const clearForm = () => {
     setName('');
     setEmail('');
     setPassword('');
+    setConfirmPassword('');
+    setResetCode('');
+    setIssuedOtpPreview('');
+    setForgotStep(1);
     setErrorMsg('');
     setSuccessMsg('');
     setXssAlert('');
   };
 
-  const handleSwitchMode = () => {
-    setIsRegister(!isRegister);
+  const switchAuthMode = (mode) => {
+    setAuthMode(mode);
     clearForm();
   };
 
@@ -125,9 +195,86 @@ const Login = ({
       return;
     }
 
+    if (authMode === 'forgot') {
+      if (forgotStep === 1) {
+        setAuthLoading(true);
+        try {
+          const res = await fetch(apiUrl('/api/auth/forgot-password'), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email: email.trim() })
+          });
+          const data = await res.json();
+          setAuthLoading(false);
+          if (!res.ok) {
+            setErrorMsg(data.error || 'No se pudo generar el código de recuperación.');
+            return;
+          }
+          setIssuedOtpPreview(data.verificationCode || '');
+          setSuccessMsg('Código de verificación generado. Ingrésalo abajo junto con tu nueva contraseña segura.');
+          setForgotStep(2);
+        } catch {
+          setAuthLoading(false);
+          setErrorMsg('No pudimos conectar con el servidor en este momento.');
+        }
+        return;
+      }
+
+      if (!isStrongPwd) {
+        setErrorMsg('La nueva contraseña debe cumplir con los 4 requisitos de seguridad.');
+        return;
+      }
+      if (password !== confirmPassword) {
+        setErrorMsg('Las contraseñas no coinciden.');
+        return;
+      }
+      setAuthLoading(true);
+      try {
+        const res = await fetch(apiUrl('/api/auth/reset-password'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email: email.trim(),
+            code: resetCode.trim(),
+            newPassword: password
+          })
+        });
+        const data = await res.json();
+        setAuthLoading(false);
+        if (!res.ok) {
+          setErrorMsg(data.error || 'Código incorrecto o expirado.');
+          return;
+        }
+        switchAuthMode('login');
+        setSuccessMsg('Contraseña actualizada con éxito. Inicia sesión con tu nueva clave.');
+      } catch {
+        setAuthLoading(false);
+        setErrorMsg('No se pudo actualizar la contraseña en este momento.');
+      }
+      return;
+    }
+
+    if (authMode === 'register') {
+      if (!/^[a-zA-ZáéíóúÁÉÍÓÚñÑüÜ\s-]+$/.test(name.trim()) || name.trim().length < 3) {
+        setErrorMsg('Ingresa un nombre y apellido válido (solo letras y espacios, sin números ni símbolos).');
+        return;
+      }
+      if (!isStrongPwd) {
+        setErrorMsg('Tu contraseña debe tener mínimo 8 caracteres, una mayúscula, una minúscula, un número y un símbolo.');
+        return;
+      }
+      if (password !== confirmPassword) {
+        setErrorMsg('Las contraseñas ingresadas no coinciden.');
+        return;
+      }
+    }
+
     setAuthLoading(true);
-    const endpoint = isRegister ? '/api/auth/register' : '/api/auth/login';
-    const payload = isRegister ? { name: name.trim(), email: email.trim(), password } : { email: email.trim(), password };
+    const endpoint = authMode === 'register' ? '/api/auth/register' : '/api/auth/login';
+    const payload =
+      authMode === 'register'
+        ? { name: name.trim(), email: email.trim(), password }
+        : { email: email.trim(), password };
 
     try {
       const res = await fetch(apiUrl(endpoint), {
@@ -229,7 +376,7 @@ const Login = ({
       setDocCmp('');
       setDocPrice('');
       setXssAlert('');
-      fetchStaffAndPayments();
+      fetchRoleWorkspace();
     } catch {
       setSavingDoc(false);
       setErrorMsg('El servicio se encuentra en sincronización. Intenta guardar nuevamente en unos instantes.');
@@ -271,7 +418,7 @@ const Login = ({
       if (res.ok) {
         setSuccessMsg(`El especialista ${nameToDelete} fue retirado del directorio médico.`);
         if (editingDocId === id) handleCancelEdit();
-        fetchStaffAndPayments();
+        fetchRoleWorkspace();
       } else {
         const errData = await res.json().catch(() => ({}));
         setErrorMsg(errData.error || 'No se pudo retirar al especialista.');
@@ -294,6 +441,18 @@ const Login = ({
         }
       } catch {}
     }
+  };
+
+  const handleEmitFromAppointment = (apt) => {
+    const dniMatch = String(apt.patientName || '').match(/\d{8}/);
+    const cleanName = String(apt.patientName || '').replace(/\(.*?\)/g, '').trim();
+    setRxPatientDni(dniMatch ? dniMatch[0] : '');
+    setRxPatientName(cleanName);
+    setRxDiagnosis('');
+    setRxMedications('');
+    setRxIndications('');
+    setLastIssuedRx(null);
+    setAdminTab('prescriptions');
   };
 
   const handleEmitPrescription = async (e) => {
@@ -327,14 +486,16 @@ const Login = ({
         setErrorMsg(data.error || 'No se pudo emitir la receta electrónica.');
         return;
       }
+      setLastIssuedRx(data);
       setSuccessMsg(
-        `Receta Electrónica ${data.prescription_code} emitida para ${data.patient_name} (DNI: ${data.patient_dni}). El paciente ya puede consultarla en "Consultar Cita por DNI".`
+        `Receta Electrónica ${data.prescription_code} emitida para ${data.patient_name} (DNI: ${data.patient_dni}).`
       );
       setRxPatientDni('');
       setRxPatientName('');
       setRxDiagnosis('');
       setRxMedications('');
       setRxIndications('');
+      fetchRoleWorkspace();
     } catch {
       setSavingRx(false);
       setErrorMsg('No se pudo emitir la receta en este momento.');
@@ -384,11 +545,19 @@ const Login = ({
         {!currentUser ? (
           <div className="login-card">
             <span className="login-badge">PORTAL DE SALUD VITALIS 360</span>
-            <h2>{isRegister ? 'Crear Cuenta de Paciente' : 'Iniciar Sesión'}</h2>
+            <h2>
+              {authMode === 'register'
+                ? 'Crear Cuenta de Paciente'
+                : authMode === 'forgot'
+                  ? 'Recuperar Contraseña'
+                  : 'Iniciar Sesión'}
+            </h2>
             <p>
-              {isRegister
+              {authMode === 'register'
                 ? 'Regístrate para agendar teleconsultas y consultar tus recetas médicas electrónicas.'
-                : 'Ingresa tu correo electrónico y contraseña para acceder a tu portal médico.'}
+                : authMode === 'forgot'
+                  ? 'Ingresa tu correo registrado para generar un código temporal de restablecimiento.'
+                  : 'Ingresa tu correo electrónico y contraseña para acceder a tu portal médico.'}
             </p>
 
             {serverStatus === 'offline' && (
@@ -411,20 +580,35 @@ const Login = ({
               </div>
             )}
 
+            {successMsg && (
+              <div className="alert-success">
+                <i className="fas fa-check-circle"></i> {successMsg}
+              </div>
+            )}
+
+            {authMode === 'forgot' && issuedOtpPreview && (
+              <div className="otp-preview-box">
+                <i className="fas fa-key"></i>
+                <span>
+                  Código temporal de verificación: <strong>{issuedOtpPreview}</strong>
+                </span>
+              </div>
+            )}
+
             <form onSubmit={handleAuthSubmit} className="login-form" autoComplete="off">
               <input type="text" name="prevent_autofill" style={{ display: 'none' }} tabIndex={-1} autoComplete="off" />
               <input type="password" name="password_fake" style={{ display: 'none' }} tabIndex={-1} autoComplete="new-password" />
 
-              {isRegister && (
+              {authMode === 'register' && (
                 <div className="form-group">
-                  <label>Nombre y Apellidos:</label>
+                  <label>Nombre y Apellidos (Solo letras):</label>
                   <input
                     type="text"
                     required
                     autoComplete="off"
                     value={name}
-                    onChange={(e) => validateSafeInput(e.target.value, setName, 'Nombre y Apellidos')}
-                    placeholder="Ingresa tu nombre completo"
+                    onChange={(e) => handlePersonNameChange(e.target.value)}
+                    placeholder="Ej. María Fernanda López"
                   />
                 </div>
               )}
@@ -436,58 +620,128 @@ const Login = ({
                   required
                   name="vitalis_user_email"
                   autoComplete="off"
+                  disabled={authMode === 'forgot' && forgotStep === 2}
                   value={email}
                   onChange={(e) => validateSafeInput(e.target.value, setEmail, 'Correo Electrónico')}
                   placeholder="ejemplo@correo.com"
                 />
               </div>
 
-              <div className="form-group">
-                <label>Contraseña:</label>
-                <div className="password-input-wrapper">
+              {authMode === 'forgot' && forgotStep === 2 && (
+                <div className="form-group">
+                  <label>Código de Verificación (6 dígitos):</label>
                   <input
-                    type={showPassword ? 'text' : 'password'}
+                    type="text"
                     required
-                    name="vitalis_user_pass"
-                    autoComplete="new-password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Ingresa tu contraseña"
+                    maxLength="6"
+                    value={resetCode}
+                    onChange={(e) => setResetCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                    placeholder="Ingresa el código de 6 dígitos"
                   />
-                  <button
-                    type="button"
-                    className="btn-toggle-pass"
-                    onClick={() => setShowPassword(!showPassword)}
-                    tabIndex={-1}
-                    title={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
-                  >
-                    <i className={`far ${showPassword ? 'fa-eye-slash' : 'fa-eye'}`}></i>
-                  </button>
                 </div>
-              </div>
+              )}
+
+              {(authMode !== 'forgot' || forgotStep === 2) && (
+                <div className="form-group">
+                  <label>{authMode === 'forgot' ? 'Nueva Contraseña Segura:' : 'Contraseña:'}</label>
+                  <div className="password-input-wrapper">
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      required
+                      name="vitalis_user_pass"
+                      autoComplete="new-password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Ingresa tu contraseña"
+                    />
+                    <button
+                      type="button"
+                      className="btn-toggle-pass"
+                      onClick={() => setShowPassword(!showPassword)}
+                      tabIndex={-1}
+                      title={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                    >
+                      <i className={`far ${showPassword ? 'fa-eye-slash' : 'fa-eye'}`}></i>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {(authMode === 'register' || (authMode === 'forgot' && forgotStep === 2)) && (
+                <>
+                  <div className="password-rules-grid">
+                    <span className={pwdRules.minLen ? 'ok' : ''}>
+                      <i className={`fas ${pwdRules.minLen ? 'fa-check-circle' : 'fa-circle'}`}></i> Mín. 8 caracteres
+                    </span>
+                    <span className={pwdRules.hasUpper ? 'ok' : ''}>
+                      <i className={`fas ${pwdRules.hasUpper ? 'fa-check-circle' : 'fa-circle'}`}></i> 1 Mayúscula
+                    </span>
+                    <span className={pwdRules.hasLower ? 'ok' : ''}>
+                      <i className={`fas ${pwdRules.hasLower ? 'fa-check-circle' : 'fa-circle'}`}></i> 1 Minúscula
+                    </span>
+                    <span className={pwdRules.hasNumber ? 'ok' : ''}>
+                      <i className={`fas ${pwdRules.hasNumber ? 'fa-check-circle' : 'fa-circle'}`}></i> 1 Número
+                    </span>
+                    <span className={pwdRules.hasSymbol ? 'ok' : ''}>
+                      <i className={`fas ${pwdRules.hasSymbol ? 'fa-check-circle' : 'fa-circle'}`}></i> 1 Símbolo (@#$)
+                    </span>
+                  </div>
+
+                  <div className="form-group">
+                    <label>Confirmar Contraseña:</label>
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      required
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      placeholder="Repite la contraseña"
+                    />
+                  </div>
+                </>
+              )}
 
               <button type="submit" className="btn-login-submit" disabled={authLoading}>
                 {authLoading ? (
                   <>
-                    <i className="fas fa-circle-notch fa-spin"></i> Verificando acceso...
+                    <i className="fas fa-circle-notch fa-spin"></i> Procesando...
                   </>
-                ) : isRegister ? (
-                  'Crear mi Cuenta'
+                ) : authMode === 'register' ? (
+                  'Crear mi Cuenta Segura'
+                ) : authMode === 'forgot' ? (
+                  forgotStep === 1 ? 'Enviar Código de Recuperación' : 'Restablecer Contraseña'
                 ) : (
                   'Ingresar al Portal'
                 )}
               </button>
             </form>
 
-            <button type="button" className="btn-switch-mode" onClick={handleSwitchMode}>
-              {isRegister ? '¿Ya tienes una cuenta? Inicia sesión aquí' : '¿Paciente nuevo? Regístrate aquí'}
+            {authMode === 'login' && (
+              <button type="button" className="btn-forgot-link" onClick={() => switchAuthMode('forgot')}>
+                ¿Olvidaste tu contraseña? Recupérala aquí
+              </button>
+            )}
+
+            <button
+              type="button"
+              className="btn-switch-mode"
+              onClick={() => switchAuthMode(authMode === 'login' ? 'register' : 'login')}
+            >
+              {authMode === 'login'
+                ? '¿Paciente nuevo? Regístrate aquí'
+                : '¿Ya tienes una cuenta? Inicia sesión aquí'}
             </button>
           </div>
         ) : (
           <div className="login-card dashboard-card">
             <div className="dashboard-top-bar">
               <div>
-                <span className="login-badge">PERFIL ACTIVO • {currentUser.role.toUpperCase()}</span>
+                <span className="login-badge">
+                  {currentUser.role === 'admin'
+                    ? 'DIRECCIÓN MÉDICA • ADMINISTRADOR'
+                    : currentUser.role === 'doctor'
+                      ? 'CONSULTORIO MÉDICO • COLEGIADO CMP'
+                      : 'PERFIL ACTIVO • PACIENTE'}
+                </span>
                 <h2>Bienvenido(a), {currentUser.name}</h2>
                 <p>{currentUser.email}</p>
               </div>
@@ -519,8 +773,30 @@ const Login = ({
               </div>
             )}
 
-            {(currentUser.role === 'admin' || currentUser.role === 'doctor') ? (
+            {/* PANEL EXCLUSIVO ADMINISTRADOR */}
+            {currentUser.role === 'admin' ? (
               <>
+                {adminMetrics && (
+                  <div className="kpi-cards-grid">
+                    <div className="kpi-card-item">
+                      <span>INGRESOS APROBADOS</span>
+                      <strong>S/ {Number(adminMetrics.totalRevenue || 0).toFixed(2)}</strong>
+                    </div>
+                    <div className="kpi-card-item">
+                      <span>CITAS PROGRAMADAS</span>
+                      <strong>{adminMetrics.totalAppointments}</strong>
+                    </div>
+                    <div className="kpi-card-item">
+                      <span>STAFF MÉDICO</span>
+                      <strong>{adminMetrics.totalDoctors}</strong>
+                    </div>
+                    <div className="kpi-card-item">
+                      <span>RECETAS EMITIDAS</span>
+                      <strong>{adminMetrics.totalPrescriptions}</strong>
+                    </div>
+                  </div>
+                )}
+
                 <div className="admin-panel-tabs">
                   <button
                     type="button"
@@ -531,27 +807,18 @@ const Login = ({
                   </button>
                   <button
                     type="button"
-                    className={`admin-tab-btn ${adminTab === 'prescriptions' ? 'active' : ''}`}
-                    onClick={() => setAdminTab('prescriptions')}
-                  >
-                    <i className="fas fa-file-prescription"></i> Emitir Receta Electrónica
-                  </button>
-                  <button
-                    type="button"
                     className={`admin-tab-btn ${adminTab === 'payments' ? 'active' : ''}`}
                     onClick={() => setAdminTab('payments')}
                   >
                     <i className="fas fa-receipt"></i> Comprobantes y Pagos ({paymentsList.length})
                   </button>
-                  {currentUser.role === 'admin' && (
-                    <button
-                      type="button"
-                      className={`admin-tab-btn ${adminTab === 'accounts' ? 'active' : ''}`}
-                      onClick={() => setAdminTab('accounts')}
-                    >
-                      <i className="fas fa-user-plus"></i> Accesos Médicos
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    className={`admin-tab-btn ${adminTab === 'accounts' ? 'active' : ''}`}
+                    onClick={() => setAdminTab('accounts')}
+                  >
+                    <i className="fas fa-user-plus"></i> Accesos Institucionales
+                  </button>
                 </div>
 
                 {adminTab === 'staff' && (
@@ -637,7 +904,7 @@ const Login = ({
                         <button
                           type="button"
                           className="btn-refresh-mini"
-                          onClick={fetchStaffAndPayments}
+                          onClick={fetchRoleWorkspace}
                           title="Actualizar lista"
                         >
                           <i className={`fas fa-sync-alt ${loadingStaff ? 'fa-spin' : ''}`}></i>
@@ -668,16 +935,14 @@ const Login = ({
                                 >
                                   <i className="far fa-edit"></i>
                                 </button>
-                                {currentUser.role === 'admin' && (
-                                  <button
-                                    type="button"
-                                    className="btn-del-staff"
-                                    onClick={() => handleDeleteDoctor(d.id, d.name)}
-                                    title="Retirar especialista"
-                                  >
-                                    <i className="far fa-trash-alt"></i>
-                                  </button>
-                                )}
+                                <button
+                                  type="button"
+                                  className="btn-del-staff"
+                                  onClick={() => handleDeleteDoctor(d.id, d.name)}
+                                  title="Retirar especialista"
+                                >
+                                  <i className="far fa-trash-alt"></i>
+                                </button>
                               </div>
                             </div>
                           ))}
@@ -687,83 +952,11 @@ const Login = ({
                   </div>
                 )}
 
-                {adminTab === 'prescriptions' && (
-                  <form onSubmit={handleEmitPrescription} className="admin-crud-box rx-form-box">
-                    <div className="crud-box-header">
-                      <h3>Emisión de Receta Médica Electrónica (Solo Personal Colegiado)</h3>
-                      <span className="xss-protected-tag">
-                        <i className="fas fa-signature"></i> Firma Digital CMP
-                      </span>
-                    </div>
-
-                    <div className="form-row-2">
-                      <div className="form-group">
-                        <label>DNI / Documento del Paciente:</label>
-                        <input
-                          type="text"
-                          required
-                          maxLength="15"
-                          placeholder="Ej. 74042894 (Autocompleta RENIEC)"
-                          value={rxPatientDni}
-                          onChange={(e) => handleRxDniLookup(e.target.value)}
-                        />
-                      </div>
-                      <div className="form-group">
-                        <label>Nombre Completo del Paciente:</label>
-                        <input
-                          type="text"
-                          required
-                          placeholder="Nombre del paciente"
-                          value={rxPatientName}
-                          onChange={(e) => validateSafeInput(e.target.value, setRxPatientName, 'Nombre Paciente')}
-                        />
-                      </div>
-                    </div>
-
-                    <div className="form-group">
-                      <label>Diagnóstico Clínico (CIE-10):</label>
-                      <input
-                        type="text"
-                        required
-                        placeholder="Ej. J02.9 Faringitis aguda no especificada"
-                        value={rxDiagnosis}
-                        onChange={(e) => validateSafeInput(e.target.value, setRxDiagnosis, 'Diagnóstico')}
-                      />
-                    </div>
-
-                    <div className="form-group">
-                      <label>Prescripción Farmacológica (DCI, Concentración y Posología):</label>
-                      <textarea
-                        rows="3"
-                        required
-                        placeholder="Ej. 1. Paracetamol 500 mg tabletas — Tomar 1 tableta cada 8 horas por 3 días si T° > 38°C."
-                        value={rxMedications}
-                        onChange={(e) => validateSafeInput(e.target.value, setRxMedications, 'Medicamentos')}
-                      />
-                    </div>
-
-                    <div className="form-group">
-                      <label>Indicaciones Generales y Signos de Alarma:</label>
-                      <textarea
-                        rows="2"
-                        required
-                        placeholder="Ej. Reposo relativo, hidratación oral abundante. Acudir a urgencias si persiste fiebre > 72h."
-                        value={rxIndications}
-                        onChange={(e) => validateSafeInput(e.target.value, setRxIndications, 'Indicaciones')}
-                      />
-                    </div>
-
-                    <button type="submit" className="btn-login-submit" disabled={savingRx}>
-                      {savingRx ? 'Emitiendo Receta...' : 'Firmar y Emitir Receta Electrónica'}
-                    </button>
-                  </form>
-                )}
-
                 {adminTab === 'payments' && (
                   <div className="payments-audit-box">
                     <div className="crud-box-header">
                       <h3>Historial de Comprobantes Electrónicos Emitidos</h3>
-                      <button type="button" className="btn-refresh-mini" onClick={fetchStaffAndPayments}>
+                      <button type="button" className="btn-refresh-mini" onClick={fetchRoleWorkspace}>
                         <i className="fas fa-sync-alt"></i> Actualizar
                       </button>
                     </div>
@@ -820,7 +1013,7 @@ const Login = ({
                   </div>
                 )}
 
-                {adminTab === 'accounts' && currentUser.role === 'admin' && (
+                {adminTab === 'accounts' && (
                   <form onSubmit={handleCreateStaffAccount} className="admin-crud-box">
                     <div className="crud-box-header">
                       <h3>Crear Acceso para Personal Médico o Administrativo</h3>
@@ -873,11 +1066,198 @@ const Login = ({
                   </form>
                 )}
               </>
+            ) : currentUser.role === 'doctor' ? (
+              /* PANEL EXCLUSIVO MÉDICO COLEGIADO */
+              <>
+                <div className="admin-panel-tabs">
+                  <button
+                    type="button"
+                    className={`admin-tab-btn ${adminTab === 'agenda' ? 'active' : ''}`}
+                    onClick={() => setAdminTab('agenda')}
+                  >
+                    <i className="fas fa-calendar-check"></i> Mi Agenda de Pacientes ({doctorAgenda.length})
+                  </button>
+                  <button
+                    type="button"
+                    className={`admin-tab-btn ${adminTab === 'prescriptions' ? 'active' : ''}`}
+                    onClick={() => setAdminTab('prescriptions')}
+                  >
+                    <i className="fas fa-file-prescription"></i> Emitir Receta Electrónica
+                  </button>
+                  <button
+                    type="button"
+                    className={`admin-tab-btn ${adminTab === 'rx_history' ? 'active' : ''}`}
+                    onClick={() => setAdminTab('rx_history')}
+                  >
+                    <i className="fas fa-notes-medical"></i> Recetas Emitidas ({rxHistoryList.length})
+                  </button>
+                </div>
+
+                {adminTab === 'agenda' && (
+                  <div className="payments-audit-box">
+                    <div className="crud-box-header">
+                      <h3>Pacientes Agendados para Teleconsulta</h3>
+                      <button type="button" className="btn-refresh-mini" onClick={fetchRoleWorkspace}>
+                        <i className="fas fa-sync-alt"></i> Actualizar
+                      </button>
+                    </div>
+                    {doctorAgenda.length === 0 ? (
+                      <p className="empty-payments-msg">No hay teleconsultas agendadas en este momento.</p>
+                    ) : (
+                      <div className="doctor-agenda-list">
+                        {doctorAgenda.map((apt) => (
+                          <div key={apt.id} className="doctor-agenda-card">
+                            <div className="agenda-info">
+                              <strong>{apt.patientName}</strong>
+                              <span>
+                                <i className="far fa-clock"></i> {apt.dateTime} • <strong>{apt.doctor?.name}</strong>
+                              </span>
+                              <small>Motivo: {apt.reason}</small>
+                            </div>
+                            <div className="agenda-actions">
+                              <button
+                                type="button"
+                                className="btn-agenda-chat"
+                                onClick={() => navigate('/chat', { state: { activeDoctor: apt.doctor } })}
+                              >
+                                <i className="fas fa-comments"></i> Atender en Sala
+                              </button>
+                              <button
+                                type="button"
+                                className="btn-agenda-rx"
+                                onClick={() => handleEmitFromAppointment(apt)}
+                              >
+                                <i className="fas fa-file-medical"></i> Emitir Receta
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {adminTab === 'prescriptions' && (
+                  <div className="admin-crud-box rx-form-box">
+                    <form onSubmit={handleEmitPrescription}>
+                      <div className="crud-box-header">
+                        <h3>Emisión de Receta Médica Electrónica (Solo Personal Colegiado)</h3>
+                        <span className="xss-protected-tag">
+                          <i className="fas fa-signature"></i> Firma Digital CMP
+                        </span>
+                      </div>
+
+                      <div className="form-row-2">
+                        <div className="form-group">
+                          <label>DNI / Documento del Paciente:</label>
+                          <input
+                            type="text"
+                            required
+                            maxLength="15"
+                            placeholder="Ej. 74042894 (Autocompleta RENIEC)"
+                            value={rxPatientDni}
+                            onChange={(e) => handleRxDniLookup(e.target.value)}
+                          />
+                        </div>
+                        <div className="form-group">
+                          <label>Nombre Completo del Paciente:</label>
+                          <input
+                            type="text"
+                            required
+                            placeholder="Nombre del paciente"
+                            value={rxPatientName}
+                            onChange={(e) => validateSafeInput(e.target.value, setRxPatientName, 'Nombre Paciente')}
+                          />
+                        </div>
+                      </div>
+
+                      <div className="form-group">
+                        <label>Diagnóstico Clínico (CIE-10):</label>
+                        <input
+                          type="text"
+                          required
+                          placeholder="Ej. J02.9 Faringitis aguda no especificada"
+                          value={rxDiagnosis}
+                          onChange={(e) => validateSafeInput(e.target.value, setRxDiagnosis, 'Diagnóstico')}
+                        />
+                      </div>
+
+                      <div className="form-group">
+                        <label>Prescripción Farmacológica (DCI, Concentración y Posología):</label>
+                        <textarea
+                          rows="3"
+                          required
+                          placeholder="Ej. 1. Paracetamol 500 mg tabletas — Tomar 1 tableta cada 8 horas por 3 días si T° > 38°C."
+                          value={rxMedications}
+                          onChange={(e) => validateSafeInput(e.target.value, setRxMedications, 'Medicamentos')}
+                        />
+                      </div>
+
+                      <div className="form-group">
+                        <label>Indicaciones Generales y Signos de Alarma:</label>
+                        <textarea
+                          rows="2"
+                          required
+                          placeholder="Ej. Reposo relativo, hidratación oral abundante. Acudir a urgencias si persiste fiebre > 72h."
+                          value={rxIndications}
+                          onChange={(e) => validateSafeInput(e.target.value, setRxIndications, 'Indicaciones')}
+                        />
+                      </div>
+
+                      <button type="submit" className="btn-login-submit" disabled={savingRx}>
+                        {savingRx ? 'Emitiendo Receta...' : 'Firmar y Emitir Receta Electrónica'}
+                      </button>
+                    </form>
+
+                    {lastIssuedRx && (
+                      <div className="rx-issued-preview">
+                        <div className="rx-preview-head">
+                          <strong>Receta {lastIssuedRx.prescription_code} Lista</strong>
+                          <button type="button" className="btn-refresh-mini" onClick={() => window.print()}>
+                            <i className="fas fa-print"></i> Imprimir / Guardar PDF
+                          </button>
+                        </div>
+                        <p>
+                          Paciente: <strong>{lastIssuedRx.patient_name}</strong> (Doc: {lastIssuedRx.patient_dni}) • Diagnóstico: {lastIssuedRx.diagnosis}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {adminTab === 'rx_history' && (
+                  <div className="payments-audit-box">
+                    <div className="crud-box-header">
+                      <h3>Historial de Recetas Médicas Emitidas</h3>
+                      <button type="button" className="btn-refresh-mini" onClick={fetchRoleWorkspace}>
+                        <i className="fas fa-sync-alt"></i> Actualizar
+                      </button>
+                    </div>
+                    {rxHistoryList.length === 0 ? (
+                      <p className="empty-payments-msg">Aún no se han emitido recetas médicas electrónicas.</p>
+                    ) : (
+                      <div className="rx-history-list">
+                        {rxHistoryList.map((rx) => (
+                          <div key={rx.id} className="doctor-agenda-card">
+                            <div className="agenda-info">
+                              <strong>
+                                <code>{rx.prescription_code}</code> — {rx.patient_name} (DNI: {rx.patient_dni})
+                              </strong>
+                              <span>Diagnóstico: {rx.diagnosis}</span>
+                              <small>Rp: {rx.medications}</small>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </>
             ) : (
               <div className="patient-welcome-box">
                 <h4>Panel del Paciente</h4>
                 <p>
-                  Tu sesión se encuentra activa. Puedes reservar teleconsultas desde el Directorio Médico, consultar tus citas y recetas electrónicas por DNI, reprogramar tus horarios en Mis Citas o realizar tu pre-triaje en la Sala de Consulta.
+                  Tu sesión se encuentra activa. Puedes reservar teleconsultas desde el Directorio Médico, consultar tus citas y recetas electrónicas por DNI, reprogramar tus horarios en Mis Citas o ingresar a tu Sala de Teleconsulta una vez confirmada tu reserva.
                 </p>
               </div>
             )}

@@ -1,6 +1,6 @@
 // src/pages/Chat.jsx
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { useLocation } from 'react-router-dom';
+import { useLocation, Link } from 'react-router-dom';
 import { getRequestHeaders, getClientSessionId, resetChatSessionId } from '../utils/session';
 import { apiUrl } from '../utils/api';
 import './Chat.css';
@@ -34,7 +34,13 @@ const renderFormattedMedicalText = (rawText) => {
   });
 };
 
-const Chat = ({ serverStatus, onServerError, onServerOnline }) => {
+const Chat = ({
+  appointments = [],
+  currentUser = null,
+  serverStatus,
+  onServerError,
+  onServerOnline
+}) => {
   const location = useLocation();
   const [selectedDoc, setSelectedDoc] = useState(location.state?.activeDoctor || null);
   const [sessionId, setSessionId] = useState(() => getClientSessionId());
@@ -43,7 +49,35 @@ const Chat = ({ serverStatus, onServerError, onServerOnline }) => {
   const [chatNotice, setChatNotice] = useState('');
   const [inputValue, setInputValue] = useState('');
   const [isTyping, setIsTyping] = useState(false);
+
+  // Validación por DNI para pacientes que pagaron en otro dispositivo o navegador
+  const [dniInput, setDniInput] = useState('');
+  const [verifyingDni, setVerifyingDni] = useState(false);
+  const [verifyError, setVerifyError] = useState('');
+  const [verifiedDni, setVerifiedDni] = useState('');
+  const [verifiedAppointment, setVerifiedAppointment] = useState(null);
+
   const messagesEndRef = useRef(null);
+
+  const isStaff = Boolean(currentUser && (currentUser.role === 'admin' || currentUser.role === 'doctor'));
+  const hasPaidAppointment = appointments.length > 0 || Boolean(verifiedAppointment);
+  const hasAccess = isStaff || hasPaidAppointment;
+
+  const activeAppointment =
+    verifiedAppointment ||
+    appointments.find((a) => selectedDoc && a.doctor?.id === selectedDoc.id) ||
+    appointments[0] ||
+    null;
+
+  useEffect(() => {
+    if (location.state?.activeDoctor) {
+      setSelectedDoc(location.state.activeDoctor);
+      return;
+    }
+    if (!selectedDoc && appointments.length > 0 && appointments[0].doctor) {
+      setSelectedDoc(appointments[0].doctor);
+    }
+  }, [location.state, appointments, selectedDoc]);
 
   const quickPrompts = [
     'Tengo fiebre de 38.5°C y dolor de garganta desde ayer',
@@ -53,11 +87,19 @@ const Chat = ({ serverStatus, onServerError, onServerOnline }) => {
   ];
 
   const loadDoctorAndHistory = useCallback(async () => {
+    if (!hasAccess) {
+      setLoadingChat(false);
+      return;
+    }
     setLoadingChat(true);
     setChatNotice('');
 
     try {
       let targetDoc = selectedDoc;
+      if (!targetDoc && appointments.length > 0 && appointments[0].doctor) {
+        targetDoc = appointments[0].doctor;
+        setSelectedDoc(targetDoc);
+      }
       if (!targetDoc) {
         const docRes = await fetch(apiUrl('/api/doctors/1'));
         if (!docRes.ok) throw new Error('Sincronizando consultorio');
@@ -104,7 +146,7 @@ const Chat = ({ serverStatus, onServerError, onServerOnline }) => {
       );
       if (onServerError) onServerError();
     }
-  }, [selectedDoc, sessionId, onServerError, onServerOnline, messages.length]);
+  }, [hasAccess, selectedDoc, appointments, sessionId, onServerError, onServerOnline, messages.length]);
 
   useEffect(() => {
     loadDoctorAndHistory();
@@ -113,6 +155,41 @@ const Chat = ({ serverStatus, onServerError, onServerOnline }) => {
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, isTyping]);
+
+  const handleUnlockByDni = async (e) => {
+    e.preventDefault();
+    const clean = dniInput.trim();
+    if (clean.length < 6) {
+      setVerifyError('Ingresa un número de DNI o documento válido.');
+      return;
+    }
+    setVerifyError('');
+    setVerifyingDni(true);
+    try {
+      const res = await fetch(apiUrl(`/api/appointments/status/${encodeURIComponent(clean)}`));
+      const data = await res.json();
+      setVerifyingDni(false);
+
+      if (!res.ok || !data.success || !Array.isArray(data.citas) || data.citas.length === 0) {
+        setVerifyError('No encontramos una teleconsulta pagada registrada con este documento.');
+        return;
+      }
+
+      const latest = data.citas[0];
+      setVerifiedDni(clean);
+      setVerifiedAppointment(latest);
+      setSelectedDoc({
+        id: latest.doctorId || 1,
+        name: latest.docName,
+        specialty: latest.docSpecialty,
+        cmp: latest.docCmp,
+        avatar: 'https://randomuser.me/api/portraits/women/44.jpg'
+      });
+    } catch {
+      setVerifyingDni(false);
+      setVerifyError('No pudimos validar tu reserva en este momento. Intenta nuevamente.');
+    }
+  };
 
   const handleNewConsultation = () => {
     const newSid = resetChatSessionId();
@@ -144,7 +221,8 @@ const Chat = ({ serverStatus, onServerError, onServerOnline }) => {
           doctorId: activeDoc.id,
           doctorName: activeDoc.name,
           doctorSpecialty: activeDoc.specialty,
-          sessionId
+          sessionId,
+          verifiedDni: verifiedDni || undefined
         })
       });
 
@@ -172,6 +250,49 @@ const Chat = ({ serverStatus, onServerError, onServerOnline }) => {
     }
   };
 
+  if (!hasAccess) {
+    return (
+      <div className="chat-container">
+        <div className="chat-locked-card">
+          <div className="chat-locked-icon">
+            <i className="fas fa-user-lock"></i>
+          </div>
+          <span className="chat-locked-badge">SALA DE TELECONSULTA PRIVADA</span>
+          <h2>Acceso Exclusivo para Pacientes con Cita Confirmada</h2>
+          <p>
+            Para proteger la privacidad clínica y conectarte con el especialista correcto, es necesario contar con una{' '}
+            <strong>teleconsulta reservada y pagada</strong> o iniciar sesión con tu cuenta.
+          </p>
+
+          <div className="chat-locked-actions">
+            <Link to="/directorio" className="btn-lock-primary">
+              <i className="fas fa-user-md"></i> Reservar Teleconsulta en Directorio
+            </Link>
+            <Link to="/login" className="btn-lock-secondary">
+              <i className="fas fa-sign-in-alt"></i> Iniciar Sesión
+            </Link>
+          </div>
+
+          <form onSubmit={handleUnlockByDni} className="chat-unlock-form">
+            <label>¿Ya pagaste tu cita? Ingresa tu DNI o documento para ingresar a tu sala:</label>
+            <div className="chat-unlock-row">
+              <input
+                type="text"
+                placeholder="Ej. 74042894"
+                value={dniInput}
+                onChange={(e) => setDniInput(e.target.value.replace(/[^a-zA-Z0-9-]/g, '').slice(0, 15))}
+              />
+              <button type="submit" disabled={verifyingDni}>
+                {verifyingDni ? 'Verificando...' : 'Ingresar a mi Sala'}
+              </button>
+            </div>
+            {verifyError && <p className="chat-unlock-error">{verifyError}</p>}
+          </form>
+        </div>
+      </div>
+    );
+  }
+
   const activeDoc = selectedDoc || DEFAULT_GUARD_DOC;
 
   return (
@@ -187,8 +308,24 @@ const Chat = ({ serverStatus, onServerError, onServerOnline }) => {
             </span>
           </div>
           <div className="chat-header-actions">
+            {appointments.length > 1 && (
+              <select
+                className="chat-doc-switcher"
+                value={activeDoc.id}
+                onChange={(e) => {
+                  const found = appointments.find((a) => String(a.doctor?.id) === e.target.value);
+                  if (found?.doctor) setSelectedDoc(found.doctor);
+                }}
+              >
+                {appointments.map((a) => (
+                  <option key={a.id} value={a.doctor?.id}>
+                    {a.doctor?.name} ({a.doctor?.specialty})
+                  </option>
+                ))}
+              </select>
+            )}
             <div className="chat-header-badge">
-              <i className="fas fa-user-md"></i> Asistente IA • Solo Salud
+              <i className="fas fa-user-md"></i> {isStaff ? 'Modo Médico' : 'Cita Verificada'}
             </div>
             <button
               type="button"
@@ -200,6 +337,16 @@ const Chat = ({ serverStatus, onServerError, onServerOnline }) => {
             </button>
           </div>
         </div>
+
+        {activeAppointment && (
+          <div className="chat-apt-badge">
+            <i className="fas fa-check-circle"></i>
+            <span>
+              Consulta confirmada para <strong>{activeAppointment.patientName}</strong> • Horario:{' '}
+              <strong>{activeAppointment.dateTime}</strong>
+            </span>
+          </div>
+        )}
 
         {chatNotice && (
           <div className="chat-alert-banner">
