@@ -1,11 +1,14 @@
 // src/pages/Login.jsx
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { apiUrl, assetUrl } from '../utils/api';
 import './Login.css';
 
 const XSS_CHECK = /<\s*\/?\s*script|<|>|javascript:|onerror\s*=/i;
 const ONLY_NAME_CHARS = /^[a-zA-ZáéíóúÁÉÍÓÚñÑüÜ\s-]*$/;
+const GOOGLE_CLIENT_ID =
+  import.meta.env.VITE_GOOGLE_CLIENT_ID ||
+  '653170645702-8h39ld343f0g7a9sbvndlmmk1jo0lkl0.apps.googleusercontent.com';
 
 function evaluatePasswordRules(pwd) {
   const s = String(pwd || '');
@@ -27,6 +30,7 @@ const Login = ({
   onServerOnline
 }) => {
   const navigate = useNavigate();
+  const googleBtnRef = useRef(null);
   const [authMode, setAuthMode] = useState('login'); // 'login' | 'register' | 'forgot'
 
   const [name, setName] = useState('');
@@ -183,6 +187,70 @@ const Login = ({
     setAuthMode(mode);
     clearForm();
   };
+
+  useEffect(() => {
+    if (currentUser || authMode === 'forgot') return;
+    let cancelled = false;
+
+    const handleGoogleCredential = async (response) => {
+      if (!response?.credential) return;
+      setErrorMsg('');
+      setAuthLoading(true);
+      try {
+        const res = await fetch(apiUrl('/api/auth/google'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ credential: response.credential })
+        });
+        const data = await res.json();
+        setAuthLoading(false);
+        if (!res.ok) {
+          setErrorMsg(data.error || 'No se pudo iniciar sesión con Google.');
+          return;
+        }
+        localStorage.setItem('vitalis_token', data.token);
+        localStorage.setItem('vitalis_user', JSON.stringify(data.user));
+        clearForm();
+        if (onServerOnline) onServerOnline();
+        onLoginSuccess(data.user, data.token);
+      } catch {
+        setAuthLoading(false);
+        setErrorMsg('No pudimos conectar con el servicio de Google en este momento.');
+        if (onServerError) onServerError();
+      }
+    };
+
+    const renderGoogleButton = () => {
+      if (cancelled || !googleBtnRef.current || !window.google?.accounts?.id) return false;
+      googleBtnRef.current.innerHTML = '';
+      window.google.accounts.id.initialize({
+        client_id: GOOGLE_CLIENT_ID,
+        callback: handleGoogleCredential
+      });
+      window.google.accounts.id.renderButton(googleBtnRef.current, {
+        theme: 'outline',
+        size: 'large',
+        width: 340,
+        text: authMode === 'register' ? 'signup_with' : 'signin_with',
+        locale: 'es'
+      });
+      return true;
+    };
+
+    if (!renderGoogleButton()) {
+      const timer = setInterval(() => {
+        if (renderGoogleButton()) clearInterval(timer);
+      }, 300);
+      return () => {
+        cancelled = true;
+        clearInterval(timer);
+      };
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUser, authMode, onLoginSuccess, onServerOnline, onServerError]);
 
   const handleAuthSubmit = async (e) => {
     e.preventDefault();
@@ -455,6 +523,24 @@ const Login = ({
     setAdminTab('prescriptions');
   };
 
+  const handleMarkAppointmentCompleted = async (aptId) => {
+    const token = localStorage.getItem('vitalis_token');
+    try {
+      const res = await fetch(apiUrl(`/api/appointments/${aptId}/complete`), {
+        method: 'PUT',
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (res.ok) {
+        setDoctorAgenda((prev) =>
+          prev.map((item) => (item.id === aptId ? { ...item, paymentStatus: 'ATENDIDA' } : item))
+        );
+        setSuccessMsg('Teleconsulta marcada como ATENDIDA correctamente.');
+      }
+    } catch {
+      setErrorMsg('No se pudo actualizar el estado de la teleconsulta.');
+    }
+  };
+
   const handleEmitPrescription = async (e) => {
     e.preventDefault();
     setErrorMsg('');
@@ -714,6 +800,15 @@ const Login = ({
                 )}
               </button>
             </form>
+
+            {authMode !== 'forgot' && (
+              <div className="google-auth-section">
+                <div className="google-auth-divider">
+                  <span>o continúa en 1 clic</span>
+                </div>
+                <div ref={googleBtnRef} className="google-btn-container"></div>
+              </div>
+            )}
 
             {authMode === 'login' && (
               <button type="button" className="btn-forgot-link" onClick={() => switchAuthMode('forgot')}>
@@ -1118,7 +1213,7 @@ const Login = ({
                               <button
                                 type="button"
                                 className="btn-agenda-chat"
-                                onClick={() => navigate('/chat', { state: { activeDoctor: apt.doctor } })}
+                                onClick={() => navigate('/chat', { state: { activeDoctor: apt.doctor, fromAgenda: true } })}
                               >
                                 <i className="fas fa-comments"></i> Atender en Sala
                               </button>
@@ -1129,6 +1224,19 @@ const Login = ({
                               >
                                 <i className="fas fa-file-medical"></i> Emitir Receta
                               </button>
+                              {apt.paymentStatus === 'ATENDIDA' ? (
+                                <span className="status-atendida-pill">
+                                  <i className="fas fa-check-circle"></i> ATENDIDA
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="btn-agenda-done"
+                                  onClick={() => handleMarkAppointmentCompleted(apt.id)}
+                                >
+                                  <i className="fas fa-check"></i> Marcar Atendida
+                                </button>
+                              )}
                             </div>
                           </div>
                         ))}
@@ -1210,16 +1318,25 @@ const Login = ({
                     </form>
 
                     {lastIssuedRx && (
-                      <div className="rx-issued-preview">
+                      <div id="printable-rx-sheet" className="rx-issued-preview">
                         <div className="rx-preview-head">
-                          <strong>Receta {lastIssuedRx.prescription_code} Lista</strong>
-                          <button type="button" className="btn-refresh-mini" onClick={() => window.print()}>
+                          <div>
+                            <strong>VITALIS 360 — RECETA MÉDICA ELECTRÓNICA</strong>
+                            <div className="rx-code-sub">Código Oficial: <code>{lastIssuedRx.prescription_code}</code></div>
+                          </div>
+                          <button type="button" className="btn-refresh-mini no-print" onClick={() => window.print()}>
                             <i className="fas fa-print"></i> Imprimir / Guardar PDF
                           </button>
                         </div>
-                        <p>
-                          Paciente: <strong>{lastIssuedRx.patient_name}</strong> (Doc: {lastIssuedRx.patient_dni}) • Diagnóstico: {lastIssuedRx.diagnosis}
-                        </p>
+                        <div className="rx-print-body">
+                          <p><strong>Paciente:</strong> {lastIssuedRx.patient_name} &nbsp;|&nbsp; <strong>Doc.:</strong> {lastIssuedRx.patient_dni}</p>
+                          <p><strong>Diagnóstico (CIE-10):</strong> {lastIssuedRx.diagnosis}</p>
+                          <p><strong>Prescripción (Rp):</strong> {lastIssuedRx.medications}</p>
+                          <p><strong>Indicaciones:</strong> {lastIssuedRx.indications}</p>
+                          <p className="rx-print-sign">
+                            Firmado digitalmente por: <strong>{lastIssuedRx.doctor_name}</strong> ({lastIssuedRx.doctor_cmp}) — {lastIssuedRx.specialty}
+                          </p>
+                        </div>
                       </div>
                     )}
                   </div>

@@ -717,3 +717,102 @@
     grid-template-columns: repeat(2, 1fr);
   }
 }
+
+.google-auth-section {
+  margin-top: 1rem;
+}
+
+.google-auth-divider {
+  display: flex;
+  align-items: center;
+  text-align: center;
+  color: #94a3b8;
+  font-size: 0.76rem;
+  font-weight: 600;
+  margin-bottom: 0.75rem;
+}
+
+.google-auth-divider::before,
+.google-auth-divider::after {
+  content: '';
+  flex: 1;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.google-auth-divider span {
+  padding: 0 10px;
+}
+
+.google-btn-container {
+  display: flex;
+  justify-content: center;
+  min-height: 44px;
+}
+
+.btn-agenda-done {
+  background: #f1f5f9;
+  color: #0b2638;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  padding: 0.55rem 0.9rem;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.btn-agenda-done:hover {
+  background: #e2e8f0;
+}
+
+.status-atendida-pill {
+  background: #dcfce7;
+  color: #166534;
+  border: 1px solid #86efac;
+  padding: 0.45rem 0.85rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.rx-code-sub {
+  font-size: 0.76rem;
+  margin-top: 2px;
+}
+
+.rx-print-body p {
+  margin: 0.35rem 0;
+  line-height: 1.45;
+}
+
+.rx-print-sign {
+  margin-top: 0.75rem !important;
+  padding-top: 0.6rem;
+  border-top: 1px dashed #6ee7b7;
+  font-size: 0.78rem;
+}
+
+@media print {
+  body * {
+    visibility: hidden;
+  }
+  #printable-rx-sheet,
+  #printable-rx-sheet * {
+    visibility: visible;
+  }
+  #printable-rx-sheet {
+    position: fixed;
+    left: 0;
+    top: 0;
+    width: 100%;
+    background: #ffffff;
+    border: 2px solid #0b2638;
+    padding: 2rem;
+    color: #0f172a;
+  }
+}

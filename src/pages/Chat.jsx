@@ -60,8 +60,9 @@ const Chat = ({
   const messagesEndRef = useRef(null);
 
   const isStaff = Boolean(currentUser && (currentUser.role === 'admin' || currentUser.role === 'doctor'));
+  const staffOpenedFromAgenda = Boolean(location.state?.fromAgenda || location.state?.activeDoctor);
   const hasPaidAppointment = appointments.length > 0 || Boolean(verifiedAppointment);
-  const hasAccess = isStaff || hasPaidAppointment;
+  const hasAccess = isStaff ? staffOpenedFromAgenda : hasPaidAppointment;
 
   const activeAppointment =
     verifiedAppointment ||
@@ -251,6 +252,28 @@ const Chat = ({
   };
 
   if (!hasAccess) {
+    if (isStaff) {
+      return (
+        <div className="chat-container">
+          <div className="chat-locked-card">
+            <div className="chat-locked-icon">
+              <i className="fas fa-stethoscope"></i>
+            </div>
+            <span className="chat-locked-badge">CONSULTORIO MÉDICO VITALIS 360</span>
+            <h2>Selecciona un Paciente desde tu Agenda</h2>
+            <p>
+              Como personal clínico (<strong>{currentUser?.name}</strong>), ingresa a la sala de teleconsulta directamente desde la cita de un paciente en tu panel médico.
+            </p>
+            <div className="chat-locked-actions">
+              <Link to="/login" className="btn-lock-primary">
+                <i className="fas fa-calendar-check"></i> Ir a Mi Agenda de Pacientes
+              </Link>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
     return (
       <div className="chat-container">
         <div className="chat-locked-card">

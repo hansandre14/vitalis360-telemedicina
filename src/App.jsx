@@ -9,6 +9,17 @@ import DoctorDirectory from './pages/DoctorDirectory';
 import Chat from './pages/Chat';
 import Login from './pages/Login';
 
+function formatNavbarUser(user) {
+  if (!user) return 'Mi Cuenta';
+  const parts = String(user.name || '').trim().split(/\s+/).filter(Boolean);
+  const shortName = /^(dr\.?|dra\.?)$/i.test(parts[0] || '') && parts[1]
+    ? `${parts[0]} ${parts[1]}`
+    : (parts[0] || 'Usuario');
+  const roleLabel =
+    user.role === 'admin' ? 'Admin' : user.role === 'doctor' ? 'CMP' : 'Paciente';
+  return `${shortName} (${roleLabel})`;
+}
+
 const Navbar = ({
   appointmentsCount,
   onOpenDrawer,
@@ -16,8 +27,10 @@ const Navbar = ({
   currentUser,
   serverStatus,
   onRetryConnection
-}) => (
-  <header className="navbar-wrapper">
+}) => {
+  const isClinicalStaff = Boolean(currentUser && (currentUser.role === 'admin' || currentUser.role === 'doctor'));
+  return (
+  <header className="navbar-wrapper no-print">
     <nav className="navbar">
       <div className="navbar-left-group">
         <button
@@ -64,18 +77,21 @@ const Navbar = ({
           </span>
         </button>
 
-        <button type="button" className="btn-appointments-drawer" onClick={onOpenDrawer}>
-          <i className="far fa-calendar-check"></i><span>Mis Citas</span>
-          <span className="nav-badge">{appointmentsCount}</span>
-        </button>
+        {!isClinicalStaff && (
+          <button type="button" className="btn-appointments-drawer" onClick={onOpenDrawer}>
+            <i className="far fa-calendar-check"></i><span>Mis Citas</span>
+            <span className="nav-badge">{appointmentsCount}</span>
+          </button>
+        )}
         <Link to="/login" className="nav-cta">
           <i className="fas fa-user-shield"></i>
-          <span>{currentUser ? `${currentUser.name.split(' ')[0]} (${currentUser.role})` : 'Mi Cuenta'}</span>
+          <span>{formatNavbarUser(currentUser)}</span>
         </Link>
       </div>
     </nav>
   </header>
-);
+  );
+};
 
 const ServiceSyncBanner = ({ serverStatus, isChecking, onRetry }) => {
   if (serverStatus !== 'offline') return null;
@@ -566,6 +582,7 @@ function App() {
             path="/directorio"
             element={
               <DoctorDirectory
+                currentUser={currentUser}
                 onAddAppointment={handleAddAppointment}
                 onOpenDrawer={() => setIsDrawerOpen(true)}
                 serverStatus={serverStatus}
@@ -604,6 +621,26 @@ function App() {
           />
         </Routes>
       </main>
+      <footer className="site-footer no-print">
+        <div className="site-footer-inner">
+          <div className="footer-brand-col">
+            <strong>VITALIS 360 • Clínica Digital &amp; Telemedicina</strong>
+            <p>
+              Atención médica especializada con médicos colegiados CMP, validación de identidad RENIEC y protección de datos personales (Ley N° 29733).
+            </p>
+          </div>
+          <div className="footer-links-col">
+            <Link to="/">Inicio</Link>
+            <Link to="/directorio">Directorio Médico</Link>
+            <Link to="/chat">Sala de Consulta</Link>
+            <Link to="/login">Mi Cuenta</Link>
+          </div>
+          <div className="footer-contact-col">
+            <span><i className="fas fa-headset"></i> Central 24/7: +(51) 984 127 284</span>
+            <span><i className="fas fa-lock"></i> Conexión Cifrada HTTPS • Pagos Verificados</span>
+          </div>
+        </div>
+      </footer>
     </Router>
   );
 }

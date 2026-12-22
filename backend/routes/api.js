@@ -369,6 +369,62 @@ router.post(
   }
 );
 
+// Inicio de sesión / Registro real con Google OAuth 2.0 (ID Token verificado contra Google)
+router.post('/auth/google', async (req, res) => {
+  try {
+    const credential = String(req.body.credential || '').trim();
+    if (!credential) {
+      return res.status(400).json({ error: 'Credencial de Google requerida.' });
+    }
+
+    const verifyRes = await fetch(
+      `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(credential)}`
+    );
+    if (!verifyRes.ok) {
+      return res.status(401).json({ error: 'No se pudo validar tu sesión con Google.' });
+    }
+
+    const tokenInfo = await verifyRes.json();
+    const expectedClientId =
+      process.env.GOOGLE_CLIENT_ID ||
+      '653170645702-8h39ld343f0g7a9sbvndlmmk1jo0lkl0.apps.googleusercontent.com';
+
+    if (tokenInfo.aud !== expectedClientId) {
+      return res.status(401).json({ error: 'Aplicación de Google no autorizada.' });
+    }
+
+    const email = String(tokenInfo.email || '').trim().toLowerCase();
+    const isVerified = tokenInfo.email_verified === 'true' || tokenInfo.email_verified === true;
+    if (!email || !isVerified) {
+      return res.status(401).json({ error: 'El correo de Google debe estar verificado.' });
+    }
+
+    const [existing] = await pool.execute('SELECT * FROM users WHERE email = ?', [email]);
+    let user;
+
+    if (existing.length > 0) {
+      const u = existing[0];
+      user = { id: u.id, name: u.name, email: u.email, role: u.role };
+    } else {
+      const fullName = String(tokenInfo.name || email.split('@')[0] || 'Paciente Vitalis').trim();
+      const randomSecret = crypto.randomBytes(24).toString('hex');
+      const salt = await bcrypt.genSalt(10);
+      const passwordHash = await bcrypt.hash(randomSecret, salt);
+
+      const [result] = await pool.execute(
+        'INSERT INTO users (name, email, password_hash, role) VALUES (?, ?, ?, ?)',
+        [fullName, email, passwordHash, 'paciente']
+      );
+      user = { id: result.insertId, name: fullName, email, role: 'paciente' };
+    }
+
+    const token = jwt.sign(user, getJwtSecret(), { expiresIn: '8h' });
+    res.status(200).json({ token, user });
+  } catch {
+    res.status(500).json({ error: 'No se pudo iniciar sesión con Google en este momento.' });
+  }
+});
+
 // Métricas ejecutivas de Dirección Médica (Solo Admin)
 router.get('/admin/metrics', verifyToken, authorizeRoles('admin'), async (req, res) => {
   try {
@@ -1532,6 +1588,27 @@ router.put(
       res.status(200).json({ id: aptId, dateTime: dateTime.trim() });
     } catch {
       res.status(500).json({ error: 'No se pudo reprogramar la cita.' });
+    }
+  }
+);
+
+router.put(
+  '/appointments/:id/complete',
+  verifyToken,
+  authorizeRoles('doctor', 'admin'),
+  async (req, res) => {
+    try {
+      const aptId = Number(req.params.id);
+      const [result] = await pool.execute(
+        "UPDATE appointments SET payment_status = 'ATENDIDA' WHERE id = ?",
+        [aptId]
+      );
+      if (result.affectedRows === 0) {
+        return res.status(404).json({ error: 'Teleconsulta no encontrada.' });
+      }
+      res.status(200).json({ id: aptId, paymentStatus: 'ATENDIDA' });
+    } catch {
+      res.status(500).json({ error: 'No se pudo actualizar el estado de la teleconsulta.' });
     }
   }
 );

@@ -27,11 +27,14 @@ function isValidCardLuhn(cardStr) {
 }
 
 const DoctorDirectory = ({
+  currentUser = null,
   onAddAppointment,
   onOpenDrawer,
   onServerError,
   onServerOnline
 }) => {
+  const isClinicalStaff = Boolean(currentUser && (currentUser.role === 'admin' || currentUser.role === 'doctor'));
+  const [staffBlockNotice, setStaffBlockNotice] = useState(false);
   const location = useLocation();
   const navigate = useNavigate();
   const filterSectionRef = useRef(null);
@@ -576,6 +579,11 @@ const DoctorDirectory = ({
   };
 
   const openModalForDoctor = (doc) => {
+    if (isClinicalStaff) {
+      setStaffBlockNotice(true);
+      setTimeout(() => setStaffBlockNotice(false), 5000);
+      return;
+    }
     setBookingDoc(doc);
     setCheckoutStep(1);
     setCheckoutError('');
@@ -629,16 +637,18 @@ const DoctorDirectory = ({
             Agenda tu teleconsulta en línea con médicos especialistas acreditados. Identificación rápida con RENIEC y pago seguro con emisión de comprobante electrónico.
           </p>
           <div className="directory-hero-buttons">
-            <button
-              type="button"
-              className="btn-solid-teal"
-              disabled={loading || fetchError || doctorList.length === 0}
-              onClick={() => {
-                if (doctorList[0]) openModalForDoctor(doctorList[0]);
-              }}
-            >
-              Solicitar Cita Rápida
-            </button>
+            {!isClinicalStaff && (
+              <button
+                type="button"
+                className="btn-solid-teal"
+                disabled={loading || fetchError || doctorList.length === 0}
+                onClick={() => {
+                  if (doctorList[0]) openModalForDoctor(doctorList[0]);
+                }}
+              >
+                Solicitar Cita Rápida
+              </button>
+            )}
             <button
               type="button"
               className="btn-outline-navy"
@@ -652,6 +662,11 @@ const DoctorDirectory = ({
               <i className="fas fa-search"></i> Consultar Cita / Receta por DNI
             </button>
           </div>
+          {staffBlockNotice && (
+            <div className="alert-error" style={{ marginTop: '0.85rem' }}>
+              <i className="fas fa-user-md"></i> Estás conectado como personal clínico ({currentUser?.role}). Las reservas de citas son exclusivas para cuentas de pacientes.
+            </div>
+          )}
 
           <div ref={filterSectionRef} className="search-filter-card">
             <input

@@ -130,6 +130,21 @@
   background: #ffffff;
   border-top: 1px solid #f1f5f9;
   overflow-x: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #cbd5e1 transparent;
+}
+
+.quick-prompts-bar::-webkit-scrollbar {
+  height: 5px;
+}
+
+.quick-prompts-bar::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 999px;
+}
+
+.quick-prompts-bar::-webkit-scrollbar-track {
+  background: transparent;
 }
 
 .prompt-chip {
