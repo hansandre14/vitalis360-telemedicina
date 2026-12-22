@@ -51,13 +51,14 @@
 | Variable | Descripción | Ejemplo |
 | :--- | :--- | :--- |
 | `VITE_API_URL` | URL pública HTTPS del backend desplegado (sin `/` final). En local se deja vacío para usar proxy de Vite. | `https://vitalis360-backend.onrender.com` |
+| `VITE_GOOGLE_CLIENT_ID` | Client ID público de Google OAuth 2.0 para inicio de sesión en un clic. | `653170...apps.googleusercontent.com` |
 
 ### Backend (`/backend/.env` o Render/Railway Environment Variables)
 | Variable | Descripción | Ejemplo |
 | :--- | :--- | :--- |
 | `NODE_ENV` | Entorno de ejecución | `production` |
 | `PORT` | Puerto HTTP del servidor (Render lo asigna automáticamente) | `4000` |
-| `FRONTEND_URL` | Orígenes permitidos por CORS (separados por coma) | `https://vitalis360.com,https://vitalis360.vercel.app` |
+| `FRONTEND_URL` | Orígenes permitidos por CORS (separados por coma) | `https://www.vitalis360salud.xyz,https://vitalis360-salud2.vercel.app` |
 | `DATABASE_URL` | URI completa MySQL Cloud (opcional si usas variables `DB_*`) | `mysql://user:pass@host:port/defaultdb` |
 | `DB_HOST` / `DB_PORT` / `DB_USER` / `DB_PASSWORD` / `DB_NAME` | Credenciales individuales MySQL | `mysql-xxx.aivencloud.com` |
 | `DB_SSL` | Habilita TLS/SSL hacia MySQL en la nube | `true` |
@@ -65,6 +66,8 @@
 | `WEBHOOK_SECRET` | Clave HMAC-SHA256 para webhooks de pago | `<secreto_aleatorio>` |
 | `RENIEC_API_TOKEN` | Token de `apis.net.pe` para consultas DNI | `apis-token-...` |
 | `GEMINI_API_KEY` | API Key de Google AI Studio (Gemini) | `AIza...` |
+| `GOOGLE_CLIENT_ID` | Client ID de Google OAuth 2.0 para validar ID tokens en el servidor | `653170...apps.googleusercontent.com` |
+| `BREVO_API_KEY` / `SMTP_USER` | Envío real de códigos OTP de recuperación por API HTTPS (puerto 443) | `xkeysib-...` |
 | `PAYPAL_CLIENT_ID` / `PAYPAL_CLIENT_SECRET` / `PAYPAL_MODE` | Credenciales PayPal REST (`sandbox` o `live`) | `sandbox` |
 | `MERCADOPAGO_PUBLIC_KEY` / `MERCADOPAGO_ACCESS_TOKEN` / `MERCADOPAGO_MODE` | Credenciales Mercado Pago (`sandbox` o `live`) | `sandbox` |
 
@@ -76,21 +79,33 @@
 | :--- | :--- | :--- | :--- |
 | `GET` | `/api/health` | Público | Verifica estado del servidor y conexión MySQL. |
 | `GET` | `/api/reniec/:dni` | Público | Consulta nombres completos por DNI en RENIEC. |
-| `POST` | `/api/auth/register` | Público | Registro seguro de nuevos pacientes (`role: paciente`). |
+| `POST` | `/api/auth/register` | Público | Registro seguro de nuevos pacientes (`role: paciente`, clave fuerte). |
 | `POST` | `/api/auth/login` | Público | Autenticación JWT con `bcryptjs`. |
-| `POST` | `/api/admin/users` | Admin | Crea cuentas institucionales (`doctor` o `admin`). |
+| `POST` | `/api/auth/google` | Público | Inicio de sesión / registro real con Google OAuth 2.0. |
+| `POST` | `/api/auth/forgot-password` / `reset-password` | Público | Recuperación de contraseña con código OTP de 6 dígitos enviado por correo. |
+| `GET` | `/api/admin/metrics` | Admin | Métricas ejecutivas en tiempo real (ingresos, citas, staff, recetas). |
+| `GET/POST` | `/api/admin/users` | Admin | Lista y crea cuentas institucionales (`doctor` vinculado a `doctor_id` o `admin`). |
 | `GET` | `/api/doctors` | Público | Lista especialistas con filtro por especialidad o búsqueda. |
-| `POST/PUT/DELETE` | `/api/doctors/:id` | Doctor / Admin | Gestión CRUD del staff médico colegiado. |
+| `GET` | `/api/doctors/:id/booked-slots` | Público | Consulta bloques horarios de 30 min ocupados por fecha para evitar cruces. |
+| `POST/PUT/DELETE` | `/api/doctors/:id` | Admin | Gestión CRUD del staff médico colegiado. |
 | `GET` | `/api/payments/config` | Público | Estado de pasarelas configuradas y número Yape oficial. |
-| `POST` | `/api/payments/paypal/create-order` | Público | Crea orden real en PayPal Orders API v2. |
-| `POST` | `/api/payments/paypal/capture-order` | Público | Verifica y captura el pago aprobado en PayPal. |
-| `POST` | `/api/payments/mercadopago/preference` | Público | Genera preferencia Checkout Pro en Mercado Pago. |
-| `POST` | `/api/payments/mercadopago/verify-order` | Público | Verifica estado aprobado en Mercado Pago API. |
-| `POST` | `/api/payments/checkout` | Público | Valida pago, registra cita, pago y comprobante electrónico. |
-| `GET/PUT/DELETE` | `/api/appointments` | Propietario / Staff | Consulta, reprogramación y cancelación protegida anti-IDOR. |
+| `POST` | `/api/payments/paypal/create-order` / `capture-order` | Público | Crea y captura órdenes reales en PayPal Orders API v2. |
+| `POST` | `/api/payments/mercadopago/preference` / `verify-order` | Público | Genera y verifica pagos Checkout Pro en Mercado Pago. |
+| `POST` | `/api/payments/checkout` | Público | Valida pago, anti-cruce de horario, registra cita, pago y comprobante electrónico. |
+| `GET/PUT/DELETE` | `/api/appointments` | Propietario / Staff | Consulta (filtrada por `doctor_id` para médicos), reprogramación y cancelación anti-IDOR. |
+| `PUT` | `/api/appointments/:id/complete` | Doctor / Admin | Finaliza la teleconsulta, cierra el chat y conserva el historial clínico. |
 | `GET` | `/api/appointments/status/:dni` | Público | Consulta citas y recetas electrónicas por documento. |
-| `POST` | `/api/prescriptions` | Doctor / Admin | Emite receta electrónica con firma colegiada CMP. |
-| `GET/POST` | `/api/messages` | Sesión | Historial y consulta en Sala de Pre-Triaje IA. |
+| `GET/POST` | `/api/prescriptions` | Doctor / Admin | Emite y consulta recetas electrónicas filtradas por médico firmante (CMP). |
+| `GET/POST` | `/api/messages` | Sesión / Cita | Historial persistente en sala privada (`apt_<id>`), Bot Pre-Triaje IA y chat en vivo. |
+| `POST` | `/api/messages/mode` | Sesión / Staff | Alterna entre Pre-Triaje IA (Bot) y Médico en Vivo en la sala de consulta. |
+
+---
+
+## 5. Flujos Clínicos y E-Commerce Implementados
+
+* **Agenda sin cruces y ciclo de vida:** Bloques de 30 minutos validados en frontend y backend (`< 30 min`), campo de **Antecedentes Clínicos** y clasificación automática de citas en **Próximas / Activas (`PROGRAMADA`)** vs **Historial (`ATENDIDA` / `VENCIDA / NO ASISTIÓ`)** sin borrar registros médicos ni contables.
+* **Sala de Teleconsulta en Vivo (Médico ↔ Paciente):** Zona dedicada para alternar entre **Pre-Triaje IA (Bot)** y **Médico en Vivo**, sincronización cada 2.5s con historial completo persistente en MySQL, temporizador de 30:00 y botón **`Finalizar Consulta`** para el especialista.
+* **Comprobantes y Recetas PDF en 1 Página:** Generador aislado (`src/utils/printDocument.js`) para descargar Boletas/Facturas Electrónicas (en todos los medios de pago) y Recetas Médicas Electrónicas firmadas con CMP en una sola hoja A4 limpia.
 
 ---
 
@@ -116,7 +131,13 @@ npm run dev
 
 ## 6. Despliegue en Producción (Hosting + Base de Datos + Dominio Propio)
 
-1. **Base de Datos MySQL Cloud:** Crear instancia gratuita en **Aiven for MySQL** (o TiDB Serverless / Railway), copiar `Host`, `Port`, `User`, `Password`, `Database` y activar `DB_SSL=true`. Al iniciar, el backend crea automáticamente las tablas y datos iniciales.
-2. **Backend en Render:** Crear Web Service apuntando a este repositorio con `Root Directory: backend`, `Build Command: npm install`, `Start Command: npm start` y configurar todas las variables de `backend/.env.example` (con `NODE_ENV=production`).
-3. **Frontend en Vercel (o Netlify):** Importar el repositorio en Vercel (Framework `Vite`), agregar la variable `VITE_API_URL=https://<tu-backend>.onrender.com` y desplegar. `vercel.json` y `public/_redirects` aseguran el enrutamiento SPA y HTTPS automático.
-4. **Dominio Propio + CORS:** Conectar tu dominio en **Vercel → Settings → Domains**, configurar los registros DNS (`A` / `CNAME`) indicados por Vercel y agregar `https://tudominio.com,https://www.tudominio.com,https://tu-app.vercel.app` en `FRONTEND_URL` dentro de Render.
+* **Dominio Propio con HTTPS (Vercel + Porkbun):** `https://www.vitalis360salud.xyz` *(mirror Vercel: `https://vitalis360-salud2.vercel.app`)*
+* **Backend REST API HTTPS (Render):** `https://vitalis360-backend.onrender.com` *(Healthcheck: `/api/health`)*
+* **Base de Datos Cloud (Aiven MySQL 8.4):** Conexión cifrada `DB_SSL=true` con creación automática de esquema y datos semilla.
+* **Disponibilidad Continua:** Monitor HTTP en **UptimeRobot** consultando `/api/health` cada 5 minutos.
+
+### Checklist de Verificación ante Cliente / Institución (Evaluación)
+1. **Variables de Entorno:** Todos los secretos (`JWT_SECRET`, `GEMINI_API_KEY`, `RENIEC_API_TOKEN`, `BREVO_API_KEY`, `PAYPAL_*`, `MERCADOPAGO_*`, `DB_*`) residen exclusivamente en **Render Environment** y **Vercel Environment Variables** (nunca en GitHub).
+2. **HTTPS End-to-End:** Certificado SSL activo en `https://www.vitalis360salud.xyz`, API en `https://vitalis360-backend.onrender.com` y conexión MySQL con `DB_SSL=true` más cabeceras HSTS.
+3. **Documentación Técnica:** Arquitectura, controles OWASP, tabla de variables, endpoints REST y guía operativa documentados en `README.md` y `GUIA_SUSTENTACION_VITALIS360.md`.
+4. **Funcionamiento Real:** Registro/login con Google o correo, recuperación OTP real por email, autocompletado RENIEC, reserva sin cruce de horarios, pago con boleta PDF en 1 hoja, chat en vivo Médico ↔ Paciente y emisión de receta electrónica CMP.
