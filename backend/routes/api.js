@@ -26,6 +26,7 @@ const processedWebhooks = new Set();
 const antifraudTracker = new Map();
 const verifiedExternalOrders = new Set();
 const passwordResetCodes = new Map();
+const liveDoctorRooms = new Set();
 
 function isStrongPassword(pwd) {
   const s = String(pwd || '');
@@ -1800,19 +1801,42 @@ router.get('/prescriptions/:dni', async (req, res) => {
 });
 
 // =====================================================
-// 5. SALA DE CONSULTA PRIVADA (PRE-TRIAJE IA CON MEMORIA)
+// 5. SALA DE CONSULTA PRIVADA (EN VIVO MÉDICO ↔ PACIENTE + PRE-TRIAJE IA)
 // =====================================================
+
+router.post('/messages/mode', verifyToken, authorizeRoles('doctor', 'admin'), (req, res) => {
+  const sessionId = String(req.body.sessionId || '').trim();
+  const live = Boolean(req.body.live);
+  if (!sessionId) {
+    return res.status(400).json({ error: 'Sala de consulta no especificada.' });
+  }
+  if (live) {
+    liveDoctorRooms.add(sessionId);
+  } else {
+    liveDoctorRooms.delete(sessionId);
+  }
+  res.status(200).json({ sessionId, liveMode: liveDoctorRooms.has(sessionId) });
+});
 
 router.get('/messages', async (req, res) => {
   try {
     await ensurePaymentsSchema();
     const doctorId = Number(req.query.doctorId) || 1;
-    const sessionId = String(req.headers['x-client-session'] || req.query.sessionId || 'default').trim();
+    const requestedRoom = String(req.query.sessionId || '').trim();
+    const sessionId = requestedRoom.startsWith('apt_')
+      ? requestedRoom
+      : String(req.headers['x-client-session'] || requestedRoom || 'default').trim();
 
     const [rows] = await pool.execute(
       'SELECT id, doctor_id AS doctorId, sender, text, time FROM messages WHERE doctor_id = ? AND session_id = ? ORDER BY id ASC',
       [doctorId, sessionId]
     );
+    if (req.query.withMeta === '1') {
+      return res.status(200).json({
+        messages: rows,
+        liveMode: liveDoctorRooms.has(sessionId)
+      });
+    }
     res.status(200).json(rows);
   } catch {
     res.status(500).json({ error: 'No se pudo cargar el historial de la consulta.' });
@@ -1829,24 +1853,36 @@ router.post(
   async (req, res) => {
     try {
       await ensurePaymentsSchema();
-      const { text, doctorId, doctorName, doctorSpecialty, verifiedDni } = req.body;
+      const { text, doctorId, doctorName, doctorSpecialty, verifiedDni, mode } = req.body;
       const targetDocId = Number(doctorId) || 1;
-      const sessionId = String(req.headers['x-client-session'] || req.body.sessionId || 'default').trim();
+      const requestedRoom = String(req.body.sessionId || '').trim();
+      const clientHeaderSession = String(req.headers['x-client-session'] || '').trim();
+      const sessionId = requestedRoom.startsWith('apt_')
+        ? requestedRoom
+        : (clientHeaderSession || requestedRoom || 'default');
       const authUser = getOptionalUser(req);
+      const isStaffSender = Boolean(authUser && (authUser.role === 'admin' || authUser.role === 'doctor'));
 
       // Verificar que sea personal clínico o paciente con cita reservada/pagada
-      let isAuthorizedChat = Boolean(authUser && (authUser.role === 'admin' || authUser.role === 'doctor'));
+      let isAuthorizedChat = isStaffSender;
+      if (!isAuthorizedChat && sessionId.startsWith('apt_')) {
+        const aptIdNum = Number(sessionId.replace('apt_', ''));
+        if (aptIdNum) {
+          const [aptRows] = await pool.execute('SELECT id FROM appointments WHERE id = ? LIMIT 1', [aptIdNum]);
+          isAuthorizedChat = aptRows.length > 0;
+        }
+      }
       if (!isAuthorizedChat) {
         if (authUser) {
           const [aptRows] = await pool.execute(
             'SELECT id FROM appointments WHERE user_id = ? OR (session_id IS NOT NULL AND session_id = ?) LIMIT 1',
-            [authUser.id, sessionId]
+            [authUser.id, clientHeaderSession || sessionId]
           );
           isAuthorizedChat = aptRows.length > 0;
-        } else if (sessionId && sessionId !== 'default') {
+        } else if (clientHeaderSession && clientHeaderSession !== 'default') {
           const [aptRows] = await pool.execute(
             'SELECT id FROM appointments WHERE session_id = ? LIMIT 1',
-            [sessionId]
+            [clientHeaderSession]
           );
           isAuthorizedChat = aptRows.length > 0;
         }
@@ -1867,6 +1903,20 @@ router.post(
 
       const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
+      // Si envía un médico/admin real: activa modo en vivo y guarda mensaje real del médico (sin bot)
+      if (isStaffSender) {
+        liveDoctorRooms.add(sessionId);
+        const [docRes] = await pool.execute(
+          'INSERT INTO messages (doctor_id, session_id, sender, text, time) VALUES (?, ?, ?, ?, ?)',
+          [targetDocId, sessionId, 'doctor', text.trim(), now]
+        );
+        return res.status(201).json({
+          userMessage: null,
+          doctorReply: { id: docRes.insertId, doctorId: targetDocId, sender: 'doctor', text: text.trim(), time: now },
+          liveMode: true
+        });
+      }
+
       // Obtener los últimos 8 mensajes de esta sesión antes de insertar el nuevo para dar memoria real al bot
       const [historyRows] = await pool.execute(
         'SELECT sender, text FROM messages WHERE doctor_id = ? AND session_id = ? ORDER BY id DESC LIMIT 8',
@@ -1878,6 +1928,16 @@ router.post(
         'INSERT INTO messages (doctor_id, session_id, sender, text, time) VALUES (?, ?, ?, ?, ?)',
         [targetDocId, sessionId, 'user', text.trim(), now]
       );
+
+      // Si la sala está en modo médico en vivo, el bot NO interrumpe
+      if (liveDoctorRooms.has(sessionId) || mode === 'live') {
+        liveDoctorRooms.add(sessionId);
+        return res.status(201).json({
+          userMessage: { id: userRes.insertId, doctorId: targetDocId, sender: 'user', text: text.trim(), time: now },
+          doctorReply: null,
+          liveMode: true
+        });
+      }
 
       const replyText = await generateMedicalAiResponse({
         text: text.trim(),
@@ -1893,7 +1953,8 @@ router.post(
 
       res.status(201).json({
         userMessage: { id: userRes.insertId, doctorId: targetDocId, sender: 'user', text: text.trim(), time: now },
-        doctorReply: { id: docRes.insertId, doctorId: targetDocId, sender: 'doctor', text: replyText, time: now }
+        doctorReply: { id: docRes.insertId, doctorId: targetDocId, sender: 'doctor', text: replyText, time: now },
+        liveMode: false
       });
     } catch {
       res.status(500).json({ error: 'No se pudo enviar el mensaje en este momento.' });

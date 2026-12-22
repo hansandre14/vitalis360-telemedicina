@@ -1245,7 +1245,7 @@ const Login = ({
                               <button
                                 type="button"
                                 className="btn-agenda-chat"
-                                onClick={() => navigate('/chat', { state: { activeDoctor: apt.doctor, fromAgenda: true } })}
+                                onClick={() => navigate('/chat', { state: { activeDoctor: apt.doctor, activeAppointment: apt, fromAgenda: true } })}
                               >
                                 <i className="fas fa-comments"></i> Atender en Sala
                               </button>

@@ -45,6 +45,7 @@ const Chat = ({
   const [selectedDoc, setSelectedDoc] = useState(location.state?.activeDoctor || null);
   const [sessionId, setSessionId] = useState(() => getClientSessionId());
   const [messages, setMessages] = useState([]);
+  const [liveMode, setLiveMode] = useState(Boolean(location.state?.fromAgenda));
   const [loadingChat, setLoadingChat] = useState(true);
   const [chatNotice, setChatNotice] = useState('');
   const [inputValue, setInputValue] = useState('');
@@ -65,10 +66,14 @@ const Chat = ({
   const hasAccess = isStaff ? staffOpenedFromAgenda : hasPaidAppointment;
 
   const activeAppointment =
+    location.state?.activeAppointment ||
     verifiedAppointment ||
     appointments.find((a) => selectedDoc && a.doctor?.id === selectedDoc.id) ||
     appointments[0] ||
     null;
+
+  // Sala compartida por cita: Médico y Paciente leen y escriben exactamente en la misma conversación
+  const roomSessionId = activeAppointment?.id ? `apt_${activeAppointment.id}` : sessionId;
 
   useEffect(() => {
     if (location.state?.activeDoctor) {
@@ -87,71 +92,109 @@ const Chat = ({
     'Deseo orientarme sobre mis exámenes de laboratorio'
   ];
 
-  const loadDoctorAndHistory = useCallback(async () => {
-    if (!hasAccess) {
-      setLoadingChat(false);
-      return;
-    }
-    setLoadingChat(true);
-    setChatNotice('');
+  // Si entra un médico real a la sala de una cita, activa automáticamente el modo en vivo (pausa el bot)
+  useEffect(() => {
+    if (!hasAccess || !isStaff || !roomSessionId) return;
+    fetch(apiUrl('/api/messages/mode'), {
+      method: 'POST',
+      headers: getRequestHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ sessionId: roomSessionId, live: true })
+    })
+      .then(() => setLiveMode(true))
+      .catch(() => {});
+  }, [hasAccess, isStaff, roomSessionId]);
 
-    try {
-      let targetDoc = selectedDoc;
-      if (!targetDoc && appointments.length > 0 && appointments[0].doctor) {
-        targetDoc = appointments[0].doctor;
-        setSelectedDoc(targetDoc);
+  const fetchRoomMessages = useCallback(
+    async (silent = false) => {
+      if (!hasAccess) {
+        if (!silent) setLoadingChat(false);
+        return;
       }
-      if (!targetDoc) {
-        const docRes = await fetch(apiUrl('/api/doctors/1'));
-        if (!docRes.ok) throw new Error('Sincronizando consultorio');
-        targetDoc = await docRes.json();
-        setSelectedDoc(targetDoc);
+      if (!silent) {
+        setLoadingChat(true);
+        setChatNotice('');
       }
 
-      const msgRes = await fetch(apiUrl(`/api/messages?doctorId=${targetDoc.id}&sessionId=${sessionId}`), {
-        headers: getRequestHeaders()
-      });
-      if (!msgRes.ok) throw new Error('Sincronizando historial');
-      const data = await msgRes.json();
+      try {
+        let targetDoc = selectedDoc;
+        if (!targetDoc && appointments.length > 0 && appointments[0].doctor) {
+          targetDoc = appointments[0].doctor;
+          setSelectedDoc(targetDoc);
+        }
+        if (!targetDoc) {
+          const docRes = await fetch(apiUrl('/api/doctors/1'));
+          if (!docRes.ok) throw new Error('Sincronizando consultorio');
+          targetDoc = await docRes.json();
+          setSelectedDoc(targetDoc);
+        }
 
-      if (Array.isArray(data) && data.length > 0) {
-        setMessages(data);
-      } else {
-        setMessages([
-          {
-            id: 1,
-            text: `Hola, soy el asistente clínico de **${targetDoc.name}** (**${targetDoc.specialty}**). Bienvenida(o) a la Sala de Pre-Triaje de **VITALIS 360**.\n\n¿Qué síntomas o consulta de salud deseas evaluar hoy?`,
-            sender: 'doctor',
-            time: 'En línea'
-          }
-        ]);
+        const msgRes = await fetch(
+          apiUrl(
+            `/api/messages?doctorId=${targetDoc.id}&sessionId=${encodeURIComponent(roomSessionId)}&withMeta=1`
+          ),
+          { headers: getRequestHeaders() }
+        );
+        if (!msgRes.ok) throw new Error('Sincronizando historial');
+        const payload = await msgRes.json();
+        const data = Array.isArray(payload) ? payload : (payload.messages || []);
+
+        if (!Array.isArray(payload) && typeof payload.liveMode === 'boolean') {
+          setLiveMode((prev) => (isStaff ? true : payload.liveMode || prev));
+        }
+
+        if (data.length > 0) {
+          setMessages(data);
+        } else if (!silent) {
+          setMessages([
+            {
+              id: 'welcome-msg',
+              text: isStaff
+                ? `Sala en vivo abierta para atender a **${activeAppointment?.patientName || 'tu paciente'}**. Todos los mensajes que escribas aquí le llegarán al instante.`
+                : `Hola, bienvenido(a) a la Sala de Teleconsulta con **${targetDoc.name}** (**${targetDoc.specialty}**).\n\nPuedes conversar con el **Asistente Clínico IA** mientras esperas, o pulsar **"Médico en Vivo"** para chatear directamente con tu especialista.`,
+              sender: 'doctor',
+              time: 'En línea'
+            }
+          ]);
+        }
+
+        if (!silent) {
+          setLoadingChat(false);
+          if (onServerOnline) onServerOnline();
+        }
+      } catch {
+        if (!silent) {
+          setLoadingChat(false);
+          setChatNotice(
+            'Estamos restableciendo la comunicación con el consultorio digital. Pulsa en Reconectar o intenta en unos instantes.'
+          );
+          if (onServerError) onServerError();
+        }
       }
-      setLoadingChat(false);
-      if (onServerOnline) onServerOnline();
-    } catch {
-      const fallback = selectedDoc || DEFAULT_GUARD_DOC;
-      if (!selectedDoc) setSelectedDoc(fallback);
-      if (messages.length === 0) {
-        setMessages([
-          {
-            id: 1,
-            text: `Hola, soy el asistente clínico de **${fallback.name}** (${fallback.specialty}). Estamos sincronizando la conexión con la sala de teleconsulta.`,
-            sender: 'doctor',
-            time: 'Sincronizando'
-          }
-        ]);
-      }
-      setLoadingChat(false);
-      setChatNotice(
-        'Estamos restableciendo la comunicación con el consultorio digital. Pulsa en Reconectar o intenta en unos instantes.'
-      );
-      if (onServerError) onServerError();
-    }
-  }, [hasAccess, selectedDoc, appointments, sessionId, onServerError, onServerOnline, messages.length]);
+    },
+    [
+      hasAccess,
+      selectedDoc,
+      appointments,
+      roomSessionId,
+      isStaff,
+      activeAppointment,
+      onServerError,
+      onServerOnline
+    ]
+  );
 
   useEffect(() => {
-    loadDoctorAndHistory();
-  }, [loadDoctorAndHistory]);
+    fetchRoomMessages(false);
+  }, [fetchRoomMessages]);
+
+  // Polling silencioso cada 2.5s para sincronizar mensajes en tiempo real entre Médico y Paciente
+  useEffect(() => {
+    if (!hasAccess) return;
+    const poll = setInterval(() => {
+      fetchRoomMessages(true);
+    }, 2500);
+    return () => clearInterval(poll);
+  }, [hasAccess, fetchRoomMessages]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -192,6 +235,11 @@ const Chat = ({
     }
   };
 
+  const handleToggleMode = () => {
+    if (isStaff) return;
+    setLiveMode((prev) => !prev);
+  };
+
   const handleNewConsultation = () => {
     const newSid = resetChatSessionId();
     setSessionId(newSid);
@@ -210,8 +258,9 @@ const Chat = ({
     }
 
     const activeDoc = selectedDoc || DEFAULT_GUARD_DOC;
+    const isUsingLiveMode = isStaff || liveMode;
     setInputValue('');
-    setIsTyping(true);
+    if (!isUsingLiveMode) setIsTyping(true);
 
     try {
       const response = await fetch(apiUrl('/api/messages'), {
@@ -222,8 +271,9 @@ const Chat = ({
           doctorId: activeDoc.id,
           doctorName: activeDoc.name,
           doctorSpecialty: activeDoc.specialty,
-          sessionId,
-          verifiedDni: verifiedDni || undefined
+          sessionId: roomSessionId,
+          verifiedDni: verifiedDni || undefined,
+          mode: isUsingLiveMode ? 'live' : 'ai'
         })
       });
 
@@ -235,13 +285,29 @@ const Chat = ({
         return;
       }
 
-      setMessages((prev) => [...prev, data.userMessage]);
-      if (onServerOnline) onServerOnline();
+      if (data.liveMode) {
+        setLiveMode(true);
+      }
 
-      setTimeout(() => {
+      if (data.userMessage) {
+        setMessages((prev) => [...prev.filter((m) => m.id !== 'welcome-msg'), data.userMessage]);
+      }
+
+      if (data.doctorReply) {
+        if (isStaff || data.liveMode) {
+          setMessages((prev) => [...prev.filter((m) => m.id !== 'welcome-msg'), data.doctorReply]);
+          setIsTyping(false);
+        } else {
+          setTimeout(() => {
+            setIsTyping(false);
+            setMessages((prev) => [...prev, data.doctorReply]);
+          }, 550);
+        }
+      } else {
         setIsTyping(false);
-        setMessages((prev) => [...prev, data.doctorReply]);
-      }, 650);
+      }
+
+      if (onServerOnline) onServerOnline();
     } catch {
       setIsTyping(false);
       setChatNotice(
@@ -301,7 +367,7 @@ const Chat = ({
             <div className="chat-unlock-row">
               <input
                 type="text"
-                placeholder="Ej. 74042894"
+                placeholder="Ej. 76265114"
                 value={dniInput}
                 onChange={(e) => setDniInput(e.target.value.replace(/[^a-zA-Z0-9-]/g, '').slice(0, 15))}
               />
@@ -324,40 +390,38 @@ const Chat = ({
         <div className="chat-header">
           <img src={activeDoc.avatar} alt={activeDoc.name} />
           <div className="chat-doc-meta">
-            <h3>{activeDoc.name}</h3>
+            <h3>{isStaff ? (activeAppointment?.patientName || 'Paciente en Consulta') : activeDoc.name}</h3>
             <span className={`online-status ${serverStatus === 'offline' ? 'offline' : ''}`}>
               {activeDoc.specialty} •{' '}
-              {serverStatus === 'offline' ? 'Sincronizando consultorio...' : 'Pre-Triaje Clínico Activo'}
+              {isStaff || liveMode ? 'Conversación en Vivo (Médico ↔ Paciente)' : 'Pre-Triaje Clínico IA Activo'}
             </span>
           </div>
           <div className="chat-header-actions">
-            {appointments.length > 1 && (
-              <select
-                className="chat-doc-switcher"
-                value={activeDoc.id}
-                onChange={(e) => {
-                  const found = appointments.find((a) => String(a.doctor?.id) === e.target.value);
-                  if (found?.doctor) setSelectedDoc(found.doctor);
-                }}
+            {!isStaff && (
+              <button
+                type="button"
+                className="btn-new-chat"
+                onClick={handleToggleMode}
+                title="Cambiar entre chat en vivo con tu médico y asistente IA"
               >
-                {appointments.map((a) => (
-                  <option key={a.id} value={a.doctor?.id}>
-                    {a.doctor?.name} ({a.doctor?.specialty})
-                  </option>
-                ))}
-              </select>
+                <i className={`fas ${liveMode ? 'fa-robot' : 'fa-user-md'}`}></i>
+                {liveMode ? 'Usar IA' : 'Médico en Vivo'}
+              </button>
             )}
             <div className="chat-header-badge">
-              <i className="fas fa-user-md"></i> {isStaff ? 'Modo Médico' : 'Cita Verificada'}
+              <i className={`fas ${isStaff || liveMode ? 'fa-signal' : 'fa-robot'}`}></i>{' '}
+              {isStaff || liveMode ? 'En Vivo' : 'IA Triaje'}
             </div>
-            <button
-              type="button"
-              className="btn-new-chat"
-              onClick={handleNewConsultation}
-              title="Iniciar una nueva consulta privada"
-            >
-              <i className="fas fa-plus"></i> Nueva
-            </button>
+            {!activeAppointment?.id && (
+              <button
+                type="button"
+                className="btn-new-chat"
+                onClick={handleNewConsultation}
+                title="Iniciar una nueva consulta privada"
+              >
+                <i className="fas fa-plus"></i> Nueva
+              </button>
+            )}
           </div>
         </div>
 
@@ -365,7 +429,8 @@ const Chat = ({
           <div className="chat-apt-badge">
             <i className="fas fa-check-circle"></i>
             <span>
-              Consulta confirmada para <strong>{activeAppointment.patientName}</strong> • Horario:{' '}
+              Sala privada de cita <strong>#{activeAppointment.id}</strong> •{' '}
+              <strong>{activeAppointment.patientName}</strong> • Horario:{' '}
               <strong>{activeAppointment.dateTime}</strong>
             </span>
           </div>
@@ -376,7 +441,7 @@ const Chat = ({
             <div>
               <i className="fas fa-info-circle"></i> <span>{chatNotice}</span>
             </div>
-            <button type="button" onClick={loadDoctorAndHistory} className="btn-chat-retry">
+            <button type="button" onClick={() => fetchRoomMessages(false)} className="btn-chat-retry">
               <i className="fas fa-sync-alt"></i> Reconectar
             </button>
           </div>
@@ -386,18 +451,21 @@ const Chat = ({
           {loadingChat ? (
             <div className="chat-loading-skeleton">
               <p>
-                <i className="fas fa-circle-notch fa-spin"></i> Preparando tu expediente y sala de teleconsulta...
+                <i className="fas fa-circle-notch fa-spin"></i> Preparando tu sala privada en vivo...
               </p>
               <div className="skeleton-line w-70"></div>
               <div className="skeleton-line w-40"></div>
             </div>
           ) : (
-            messages.map((msg) => (
-              <div key={msg.id} className={`message-bubble ${msg.sender}`}>
-                <div className="msg-content-body">{renderFormattedMedicalText(msg.text)}</div>
-                <span className="msg-time">{msg.time}</span>
-              </div>
-            ))
+            messages.map((msg) => {
+              const isOwnMessage = isStaff ? msg.sender === 'doctor' : msg.sender === 'user';
+              return (
+                <div key={msg.id} className={`message-bubble ${isOwnMessage ? 'user' : 'doctor'}`}>
+                  <div className="msg-content-body">{renderFormattedMedicalText(msg.text)}</div>
+                  <span className="msg-time">{msg.time}</span>
+                </div>
+              );
+            })
           )}
           {isTyping && (
             <div className="message-bubble doctor typing-indicator">
@@ -409,19 +477,21 @@ const Chat = ({
           <div ref={messagesEndRef} />
         </div>
 
-        <div className="quick-prompts-bar">
-          {quickPrompts.map((prompt, idx) => (
-            <button
-              key={idx}
-              type="button"
-              className="prompt-chip"
-              disabled={isTyping}
-              onClick={() => sendMessageText(prompt)}
-            >
-              {prompt}
-            </button>
-          ))}
-        </div>
+        {!isStaff && !liveMode && (
+          <div className="quick-prompts-bar">
+            {quickPrompts.map((prompt, idx) => (
+              <button
+                key={idx}
+                type="button"
+                className="prompt-chip"
+                disabled={isTyping}
+                onClick={() => sendMessageText(prompt)}
+              >
+                {prompt}
+              </button>
+            ))}
+          </div>
+        )}
 
         <form
           onSubmit={(e) => {
@@ -432,17 +502,26 @@ const Chat = ({
         >
           <input
             type="text"
-            placeholder="Describe tus síntomas o responde las preguntas de triaje..."
+            placeholder={
+              isStaff
+                ? 'Escribe tu evaluación o indicación al paciente en vivo...'
+                : liveMode
+                  ? 'Escribe tu mensaje para tu médico en vivo...'
+                  : 'Describe tus síntomas o responde las preguntas de triaje...'
+            }
             value={inputValue}
             onChange={(e) => setInputValue(e.target.value)}
           />
-          <button type="submit" aria-label="Enviar consulta" disabled={isTyping}>
+          <button type="submit" aria-label="Enviar mensaje" disabled={isTyping}>
             <i className="fas fa-paper-plane"></i>
           </button>
         </form>
 
         <div className="chat-clinical-disclaimer">
-          <i className="fas fa-shield-alt"></i> Orientación clínica de pre-triaje. Toda <strong>Receta Médica Electrónica</strong> es emitida y firmada exclusivamente por su médico colegiado (CMP).
+          <i className="fas fa-shield-alt"></i>{' '}
+          {isStaff || liveMode
+            ? 'Canal directo y confidencial Médico ↔ Paciente sincronizado en tiempo real.'
+            : 'Orientación clínica de pre-triaje. Toda Receta Médica Electrónica es emitida y firmada exclusivamente por su médico colegiado (CMP).'}
         </div>
       </div>
     </div>

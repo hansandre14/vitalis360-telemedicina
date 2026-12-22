@@ -363,7 +363,7 @@ const AppointmentsDrawer = ({
                           className="btn-apt-chat"
                           onClick={() => {
                             onClose();
-                            navigate('/chat', { state: { activeDoctor: doc } });
+                            navigate('/chat', { state: { activeDoctor: doc, activeAppointment: apt } });
                           }}
                         >
                           <i className="fas fa-comments"></i> Ingresar a Consulta
