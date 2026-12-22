@@ -4,6 +4,7 @@ import { BrowserRouter as Router, Routes, Route, NavLink, Link, useNavigate } fr
 import './App.css';
 import { getRequestHeaders } from './utils/session';
 import { apiUrl } from './utils/api';
+import { getAppointmentLifecycle } from './utils/appointmentStatus';
 import Landing from './pages/Landing';
 import DoctorDirectory from './pages/DoctorDirectory';
 import Chat from './pages/Chat';
@@ -188,8 +189,13 @@ const AppointmentsDrawer = ({
   const [newDateTime, setNewDateTime] = useState('');
   const [actionLoadingId, setActionLoadingId] = useState(null);
   const [drawerFeedback, setDrawerFeedback] = useState(null);
+  const [drawerTab, setDrawerTab] = useState('active'); // 'active' | 'history'
 
   if (!isOpen) return null;
+
+  const activeList = appointments.filter((a) => !getAppointmentLifecycle(a).isHistory);
+  const historyList = appointments.filter((a) => getAppointmentLifecycle(a).isHistory);
+  const visibleList = drawerTab === 'active' ? activeList : historyList;
 
   const minDateTime = new Date(Date.now() - new Date().getTimezoneOffset() * 60000)
     .toISOString()
@@ -291,105 +297,139 @@ const AppointmentsDrawer = ({
               </Link>
             </div>
           ) : (
-            <div className="appointments-list">
-              {appointments.map((apt) => {
-                const doc = apt.doctor || {
-                  name: 'Especialista Vitalis',
-                  specialty: 'Medicina General',
-                  price: apt.amount || 60,
-                  avatar: 'https://randomuser.me/api/portraits/women/44.jpg'
-                };
-                const isProcessing = actionLoadingId === apt.id;
+            <>
+              <div className="drawer-subtabs">
+                <button
+                  type="button"
+                  className={`drawer-subtab-btn ${drawerTab === 'active' ? 'active' : ''}`}
+                  onClick={() => setDrawerTab('active')}
+                >
+                  Próximas ({activeList.length})
+                </button>
+                <button
+                  type="button"
+                  className={`drawer-subtab-btn ${drawerTab === 'history' ? 'active' : ''}`}
+                  onClick={() => setDrawerTab('history')}
+                >
+                  Historial ({historyList.length})
+                </button>
+              </div>
+              {visibleList.length === 0 ? (
+                <p className="loading-caption">
+                  {drawerTab === 'active'
+                    ? 'No tienes teleconsultas próximas programadas.'
+                    : 'Aún no tienes teleconsultas atendidas o vencidas.'}
+                </p>
+              ) : (
+                <div className="appointments-list">
+                  {visibleList.map((apt) => {
+                    const doc = apt.doctor || {
+                      name: 'Especialista Vitalis',
+                      specialty: 'Medicina General',
+                      price: apt.amount || 60,
+                      avatar: 'https://randomuser.me/api/portraits/women/44.jpg'
+                    };
+                    const isProcessing = actionLoadingId === apt.id;
+                    const lifecycle = getAppointmentLifecycle(apt);
+                    const pillClass =
+                      lifecycle.code === 'ATENDIDA'
+                        ? 'paid-pill-mini done'
+                        : lifecycle.code === 'VENCIDA'
+                          ? 'paid-pill-mini expired'
+                          : 'paid-pill-mini';
 
-                return (
-                  <div key={apt.id} className="apt-card">
-                    <div className="apt-card-top">
-                      <img src={doc.avatar} alt={doc.name} />
-                      <div>
-                        <h4>{doc.name}</h4>
-                        <span>{doc.specialty}</span>
-                      </div>
-                      <strong className="apt-price">S/ {Number(apt.amount || doc.price || 60).toFixed(2)}</strong>
-                    </div>
+                    return (
+                      <div key={apt.id} className="apt-card">
+                        <div className="apt-card-top">
+                          <img src={doc.avatar} alt={doc.name} />
+                          <div>
+                            <h4>{doc.name}</h4>
+                            <span>{doc.specialty}</span>
+                          </div>
+                          <strong className="apt-price">S/ {Number(apt.amount || doc.price || 60).toFixed(2)}</strong>
+                        </div>
 
-                    <div className="apt-details">
-                      <div><i className="far fa-user"></i> <span>{apt.patientName}</span></div>
-                      <div><i className="far fa-clock"></i> <span>{apt.dateTime}</span></div>
-                      {apt.paymentMethod && (
-                        <div>
-                          <i className="fas fa-credit-card"></i>
-                          <span>Medio de pago: <strong>{apt.paymentMethod}</strong></span>
-                          <span className="paid-pill-mini">CONFIRMADA</span>
+                        <div className="apt-details">
+                          <div><i className="far fa-user"></i> <span>{apt.patientName}</span></div>
+                          <div><i className="far fa-clock"></i> <span>{apt.dateTime}</span></div>
+                          {apt.paymentMethod && (
+                            <div>
+                              <i className="fas fa-credit-card"></i>
+                              <span>Medio de pago: <strong>{apt.paymentMethod}</strong></span>
+                              <span className={pillClass}>{lifecycle.label}</span>
+                            </div>
+                          )}
+                          {apt.transactionId && (
+                            <div className="apt-txn-row">
+                              <i className="fas fa-receipt"></i>
+                              <span>Comprobante: <code>{apt.transactionId}</code></span>
+                            </div>
+                          )}
                         </div>
-                      )}
-                      {apt.transactionId && (
-                        <div className="apt-txn-row">
-                          <i className="fas fa-receipt"></i>
-                          <span>Comprobante: <code>{apt.transactionId}</code></span>
-                        </div>
-                      )}
-                    </div>
 
-                    {editingAptId === apt.id ? (
-                      <div className="reschedule-inline-box">
-                        <label>Selecciona tu nuevo horario de atención:</label>
-                        <input
-                          type="datetime-local"
-                          min={minDateTime}
-                          value={newDateTime}
-                          onChange={(e) => setNewDateTime(e.target.value)}
-                        />
-                        <div className="reschedule-inline-actions">
-                          <button
-                            type="button"
-                            className="btn-inline-cancel"
-                            onClick={() => setEditingAptId(null)}
-                          >
-                            Cancelar
-                          </button>
-                          <button
-                            type="button"
-                            className="btn-inline-save"
-                            onClick={() => confirmReschedule(apt)}
-                            disabled={isProcessing}
-                          >
-                            {isProcessing ? 'Actualizando...' : 'Confirmar Horario'}
-                          </button>
-                        </div>
+                        {editingAptId === apt.id ? (
+                          <div className="reschedule-inline-box">
+                            <label>Selecciona tu nuevo horario de atención:</label>
+                            <input
+                              type="datetime-local"
+                              min={minDateTime}
+                              value={newDateTime}
+                              onChange={(e) => setNewDateTime(e.target.value)}
+                            />
+                            <div className="reschedule-inline-actions">
+                              <button
+                                type="button"
+                                className="btn-inline-cancel"
+                                onClick={() => setEditingAptId(null)}
+                              >
+                                Cancelar
+                              </button>
+                              <button
+                                type="button"
+                                className="btn-inline-save"
+                                onClick={() => confirmReschedule(apt)}
+                                disabled={isProcessing}
+                              >
+                                {isProcessing ? 'Actualizando...' : 'Confirmar Horario'}
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="apt-actions">
+                            <button
+                              className="btn-apt-chat"
+                              onClick={() => {
+                                onClose();
+                                navigate('/chat', { state: { activeDoctor: doc, activeAppointment: apt } });
+                              }}
+                            >
+                              <i className="fas fa-comments"></i>{' '}
+                              {lifecycle.code === 'ATENDIDA' ? 'Ver Historial' : 'Ingresar a Consulta'}
+                            </button>
+                            <button
+                              className="btn-apt-edit"
+                              onClick={() => startReschedule(apt)}
+                              disabled={isProcessing}
+                              title="Reprogramar fecha y hora"
+                            >
+                              <i className="far fa-edit"></i>
+                            </button>
+                            <button
+                              className="btn-apt-cancel"
+                              onClick={() => handleDeleteClick(apt.id)}
+                              disabled={isProcessing}
+                              title="Cancelar teleconsulta"
+                            >
+                              {isProcessing ? <i className="fas fa-spinner fa-spin"></i> : <i className="far fa-trash-alt"></i>}
+                            </button>
+                          </div>
+                        )}
                       </div>
-                    ) : (
-                      <div className="apt-actions">
-                        <button
-                          className="btn-apt-chat"
-                          onClick={() => {
-                            onClose();
-                            navigate('/chat', { state: { activeDoctor: doc, activeAppointment: apt } });
-                          }}
-                        >
-                          <i className="fas fa-comments"></i> Ingresar a Consulta
-                        </button>
-                        <button
-                          className="btn-apt-edit"
-                          onClick={() => startReschedule(apt)}
-                          disabled={isProcessing}
-                          title="Reprogramar fecha y hora"
-                        >
-                          <i className="far fa-edit"></i>
-                        </button>
-                        <button
-                          className="btn-apt-cancel"
-                          onClick={() => handleDeleteClick(apt.id)}
-                          disabled={isProcessing}
-                          title="Cancelar teleconsulta"
-                        >
-                          {isProcessing ? <i className="fas fa-spinner fa-spin"></i> : <i className="far fa-trash-alt"></i>}
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
+                    );
+                  })}
+                </div>
+              )}
+            </>
           )}
         </div>
       </aside>

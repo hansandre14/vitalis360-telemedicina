@@ -3,6 +3,7 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { apiUrl, assetUrl } from '../utils/api';
 import { printMedicalPrescription } from '../utils/printDocument';
+import { getAppointmentLifecycle } from '../utils/appointmentStatus';
 import './Login.css';
 
 const XSS_CHECK = /<\s*\/?\s*script|<|>|javascript:|onerror\s*=/i;
@@ -55,6 +56,7 @@ const Login = ({
   const [paymentsList, setPaymentsList] = useState([]);
   const [staffAccountsList, setStaffAccountsList] = useState([]);
   const [doctorAgenda, setDoctorAgenda] = useState([]);
+  const [agendaFilter, setAgendaFilter] = useState('active'); // 'active' | 'history'
   const [rxHistoryList, setRxHistoryList] = useState([]);
   const [adminMetrics, setAdminMetrics] = useState(null);
   const [loadingStaff, setLoadingStaff] = useState(false);
@@ -86,6 +88,10 @@ const Login = ({
   const pwdRules = evaluatePasswordRules(password);
   const isStrongPwd =
     pwdRules.minLen && pwdRules.hasUpper && pwdRules.hasLower && pwdRules.hasNumber && pwdRules.hasSymbol;
+
+  const activeAgendaItems = doctorAgenda.filter((a) => !getAppointmentLifecycle(a).isHistory);
+  const historyAgendaItems = doctorAgenda.filter((a) => getAppointmentLifecycle(a).isHistory);
+  const visibleAgendaItems = agendaFilter === 'active' ? activeAgendaItems : historyAgendaItems;
 
   const validateSafeInput = (value, setter, fieldLabel) => {
     if (XSS_CHECK.test(value)) {
@@ -1146,23 +1152,54 @@ const Login = ({
                         <i className="fas fa-sync-alt"></i> Actualizar
                       </button>
                     </div>
-                    <div className="doctor-agenda-list">
-                      {doctorAgenda.map((apt) => (
-                        <div key={apt.id} className="doctor-agenda-card">
-                          <div className="agenda-info">
-                            <strong>{apt.patientName}</strong>
-                            <span>
-                              <i className="far fa-clock"></i> {apt.dateTime} • <strong>{apt.doctor?.name}</strong> ({apt.doctor?.specialty})
-                            </span>
-                            <small>Motivo: {apt.reason}</small>
-                            {apt.clinicalHistory && <small>Antecedentes: {apt.clinicalHistory}</small>}
-                          </div>
-                          <span className={apt.paymentStatus === 'ATENDIDA' ? 'status-atendida-pill' : 'status-approved-pill'}>
-                            {apt.paymentStatus || 'PAGADO'}
-                          </span>
-                        </div>
-                      ))}
+                    <div className="agenda-subtabs">
+                      <button
+                        type="button"
+                        className={`agenda-subtab-btn ${agendaFilter === 'active' ? 'active' : ''}`}
+                        onClick={() => setAgendaFilter('active')}
+                      >
+                        Próximas / Activas ({activeAgendaItems.length})
+                      </button>
+                      <button
+                        type="button"
+                        className={`agenda-subtab-btn ${agendaFilter === 'history' ? 'active' : ''}`}
+                        onClick={() => setAgendaFilter('history')}
+                      >
+                        Historial: Atendidas y Vencidas ({historyAgendaItems.length})
+                      </button>
                     </div>
+                    {visibleAgendaItems.length === 0 ? (
+                      <p className="empty-payments-msg">
+                        {agendaFilter === 'active'
+                          ? 'No hay citas próximas programadas en este momento.'
+                          : 'Aún no hay citas atendidas o vencidas en el historial.'}
+                      </p>
+                    ) : (
+                      <div className="doctor-agenda-list">
+                        {visibleAgendaItems.map((apt) => {
+                          const lifecycle = getAppointmentLifecycle(apt);
+                          const pillClass =
+                            lifecycle.code === 'ATENDIDA'
+                              ? 'status-atendida-pill'
+                              : lifecycle.code === 'VENCIDA'
+                                ? 'status-expired-pill'
+                                : 'status-approved-pill';
+                          return (
+                            <div key={apt.id} className="doctor-agenda-card">
+                              <div className="agenda-info">
+                                <strong>{apt.patientName}</strong>
+                                <span>
+                                  <i className="far fa-clock"></i> {apt.dateTime} • <strong>{apt.doctor?.name}</strong> ({apt.doctor?.specialty})
+                                </span>
+                                <small>Motivo: {apt.reason}</small>
+                                {apt.clinicalHistory && <small>Antecedentes: {apt.clinicalHistory}</small>}
+                              </div>
+                              <span className={pillClass}>{lifecycle.label}</span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -1294,54 +1331,82 @@ const Login = ({
                         <i className="fas fa-sync-alt"></i> Actualizar
                       </button>
                     </div>
-                    {doctorAgenda.length === 0 ? (
-                      <p className="empty-payments-msg">No hay teleconsultas agendadas en este momento.</p>
+                    <div className="agenda-subtabs">
+                      <button
+                        type="button"
+                        className={`agenda-subtab-btn ${agendaFilter === 'active' ? 'active' : ''}`}
+                        onClick={() => setAgendaFilter('active')}
+                      >
+                        Próximas / Activas ({activeAgendaItems.length})
+                      </button>
+                      <button
+                        type="button"
+                        className={`agenda-subtab-btn ${agendaFilter === 'history' ? 'active' : ''}`}
+                        onClick={() => setAgendaFilter('history')}
+                      >
+                        Historial: Atendidas y Vencidas ({historyAgendaItems.length})
+                      </button>
+                    </div>
+                    {visibleAgendaItems.length === 0 ? (
+                      <p className="empty-payments-msg">
+                        {agendaFilter === 'active'
+                          ? 'No tienes teleconsultas próximas en este momento.'
+                          : 'Aún no tienes teleconsultas atendidas o vencidas en el historial.'}
+                      </p>
                     ) : (
                       <div className="doctor-agenda-list">
-                        {doctorAgenda.map((apt) => (
-                          <div key={apt.id} className="doctor-agenda-card">
-                            <div className="agenda-info">
-                              <strong>{apt.patientName}</strong>
-                              <span>
-                                <i className="far fa-clock"></i> {apt.dateTime} • <strong>{apt.doctor?.name}</strong>
-                              </span>
-                              <small>Motivo: {apt.reason}</small>
-                              {apt.clinicalHistory && (
-                                <small><strong>Antecedentes:</strong> {apt.clinicalHistory}</small>
-                              )}
-                            </div>
-                            <div className="agenda-actions">
-                              <button
-                                type="button"
-                                className="btn-agenda-chat"
-                                onClick={() => navigate('/chat', { state: { activeDoctor: apt.doctor, activeAppointment: apt, fromAgenda: true } })}
-                              >
-                                <i className="fas fa-comments"></i>{' '}
-                                {apt.paymentStatus === 'ATENDIDA' ? 'Ver Historial' : 'Atender en Sala'}
-                              </button>
-                              <button
-                                type="button"
-                                className="btn-agenda-rx"
-                                onClick={() => handleEmitFromAppointment(apt)}
-                              >
-                                <i className="fas fa-file-medical"></i> Emitir Receta
-                              </button>
-                              {apt.paymentStatus === 'ATENDIDA' ? (
-                                <span className="status-atendida-pill">
-                                  <i className="fas fa-check-circle"></i> ATENDIDA
+                        {visibleAgendaItems.map((apt) => {
+                          const lifecycle = getAppointmentLifecycle(apt);
+                          return (
+                            <div key={apt.id} className="doctor-agenda-card">
+                              <div className="agenda-info">
+                                <strong>{apt.patientName}</strong>
+                                <span>
+                                  <i className="far fa-clock"></i> {apt.dateTime} • <strong>{apt.doctor?.name}</strong>
                                 </span>
-                              ) : (
+                                <small>Motivo: {apt.reason}</small>
+                                {apt.clinicalHistory && (
+                                  <small><strong>Antecedentes:</strong> {apt.clinicalHistory}</small>
+                                )}
+                              </div>
+                              <div className="agenda-actions">
                                 <button
                                   type="button"
-                                  className="btn-agenda-done"
-                                  onClick={() => handleMarkAppointmentCompleted(apt.id)}
+                                  className="btn-agenda-chat"
+                                  onClick={() => navigate('/chat', { state: { activeDoctor: apt.doctor, activeAppointment: apt, fromAgenda: true } })}
                                 >
-                                  <i className="fas fa-check"></i> Marcar Atendida
+                                  <i className="fas fa-comments"></i>{' '}
+                                  {lifecycle.code === 'ATENDIDA' ? 'Ver Historial' : 'Atender en Sala'}
                                 </button>
-                              )}
+                                <button
+                                  type="button"
+                                  className="btn-agenda-rx"
+                                  onClick={() => handleEmitFromAppointment(apt)}
+                                >
+                                  <i className="fas fa-file-medical"></i> Emitir Receta
+                                </button>
+                                {lifecycle.code === 'ATENDIDA' ? (
+                                  <span className="status-atendida-pill">
+                                    <i className="fas fa-check-circle"></i> ATENDIDA
+                                  </span>
+                                ) : (
+                                  <>
+                                    {lifecycle.code === 'VENCIDA' && (
+                                      <span className="status-expired-pill">VENCIDA / NO ASISTIÓ</span>
+                                    )}
+                                    <button
+                                      type="button"
+                                      className="btn-agenda-done"
+                                      onClick={() => handleMarkAppointmentCompleted(apt.id)}
+                                    >
+                                      <i className="fas fa-check"></i> Marcar Atendida
+                                    </button>
+                                  </>
+                                )}
+                              </div>
                             </div>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     )}
                   </div>
