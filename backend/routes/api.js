@@ -28,6 +28,17 @@ const verifiedExternalOrders = new Set();
 const passwordResetCodes = new Map();
 const liveDoctorRooms = new Set();
 
+function normalizeDoctorName(str) {
+  return String(str || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\b(dra?|doctor|doctora)\.?\s*/g, '')
+    .replace(/[^a-z0-9\s]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 function isStrongPassword(pwd) {
   const s = String(pwd || '');
   return (
@@ -247,7 +258,7 @@ router.post(
 router.get('/admin/users', verifyToken, authorizeRoles('admin'), async (req, res) => {
   try {
     const [rows] = await pool.execute(
-      "SELECT id, name, email, role, created_at FROM users WHERE role IN ('admin', 'doctor') ORDER BY id DESC"
+      "SELECT id, name, email, role, doctor_id AS doctorId, created_at FROM users WHERE role IN ('admin', 'doctor') ORDER BY id DESC"
     );
     res.status(200).json(rows);
   } catch {
@@ -266,27 +277,42 @@ router.post(
       .matches(/^[a-zA-ZáéíóúÁÉÍÓÚñÑüÜ.\s-]+$/).withMessage('El nombre solo debe contener letras y espacios'),
     body('email').trim().isEmail().withMessage('Ingrese un correo electrónico válido'),
     body('password').isLength({ min: 6 }).withMessage('La contraseña debe tener al menos 6 caracteres'),
-    body('role').isIn(['doctor', 'admin']).withMessage('El rol debe ser doctor o admin')
+    body('role').isIn(['doctor', 'admin']).withMessage('El rol debe ser doctor o admin'),
+    body('doctorId').optional({ nullable: true, checkFalsy: true }).isInt().withMessage('Especialista inválido')
   ],
   validateRequest,
   async (req, res) => {
     try {
-      const { name, email, password, role } = req.body;
+      const { name, email, password, role, doctorId } = req.body;
       const [existing] = await pool.execute('SELECT id FROM users WHERE email = ?', [email.toLowerCase()]);
       if (existing.length > 0) {
         return res.status(400).json({ error: 'El correo ya está registrado.' });
       }
+
+      let resolvedDoctorId = null;
+      if (role === 'doctor') {
+        if (doctorId) {
+          resolvedDoctorId = Number(doctorId);
+        } else {
+          const [allDocs] = await pool.query('SELECT id, name FROM doctors');
+          const normTarget = normalizeDoctorName(name);
+          const matched = allDocs.find((d) => normalizeDoctorName(d.name) === normTarget);
+          if (matched) resolvedDoctorId = matched.id;
+        }
+      }
+
       const salt = await bcrypt.genSalt(10);
       const passwordHash = await bcrypt.hash(password, salt);
       const [result] = await pool.execute(
-        'INSERT INTO users (name, email, password_hash, role) VALUES (?, ?, ?, ?)',
-        [name.trim(), email.toLowerCase(), passwordHash, role]
+        'INSERT INTO users (name, email, password_hash, role, doctor_id) VALUES (?, ?, ?, ?, ?)',
+        [name.trim(), email.toLowerCase(), passwordHash, role, resolvedDoctorId]
       );
       res.status(201).json({
         id: result.insertId,
         name: name.trim(),
         email: email.toLowerCase(),
-        role
+        role,
+        doctorId: resolvedDoctorId
       });
     } catch {
       res.status(500).json({ error: 'No se pudo crear la cuenta institucional.' });
@@ -1608,15 +1634,28 @@ router.get('/appointments', async (req, res) => {
     if (authUser && authUser.role === 'admin') {
       sql += ' ORDER BY a.id DESC';
     } else if (authUser && authUser.role === 'doctor') {
-      const [docMatch] = await pool.execute(
-        'SELECT id FROM doctors WHERE LOWER(name) = LOWER(?) LIMIT 1',
-        [authUser.name]
-      );
-      if (docMatch.length === 0) {
+      const [userRows] = await pool.execute('SELECT doctor_id, name FROM users WHERE id = ? LIMIT 1', [authUser.id]);
+      let resolvedDoctorId = userRows[0]?.doctor_id ? Number(userRows[0].doctor_id) : null;
+
+      if (!resolvedDoctorId) {
+        const [allDocs] = await pool.query('SELECT id, name FROM doctors');
+        const targetNorm = normalizeDoctorName(userRows[0]?.name || authUser.name);
+        const match = allDocs.find(
+          (d) =>
+            String(d.name).trim().toLowerCase() === String(authUser.name || '').trim().toLowerCase() ||
+            normalizeDoctorName(d.name) === targetNorm
+        );
+        if (match) {
+          resolvedDoctorId = match.id;
+          await pool.execute('UPDATE users SET doctor_id = ? WHERE id = ?', [resolvedDoctorId, authUser.id]).catch(() => {});
+        }
+      }
+
+      if (!resolvedDoctorId) {
         return res.status(200).json([]);
       }
       sql += ' WHERE a.doctor_id = ? ORDER BY a.id DESC';
-      params.push(docMatch[0].id);
+      params.push(resolvedDoctorId);
     } else if (authUser) {
       sql += ' WHERE a.user_id = ? OR (a.session_id IS NOT NULL AND a.session_id = ?) ORDER BY a.id DESC';
       params.push(authUser.id, clientSession || '__none__');
@@ -1741,14 +1780,34 @@ router.put(
   async (req, res) => {
     try {
       const aptId = Number(req.params.id);
-      const [result] = await pool.execute(
-        "UPDATE appointments SET payment_status = 'ATENDIDA' WHERE id = ?",
+      const [aptRows] = await pool.execute(
+        'SELECT id, doctor_id, payment_status FROM appointments WHERE id = ? LIMIT 1',
         [aptId]
       );
-      if (result.affectedRows === 0) {
+      if (aptRows.length === 0) {
         return res.status(404).json({ error: 'Teleconsulta no encontrada.' });
       }
-      res.status(200).json({ id: aptId, paymentStatus: 'ATENDIDA' });
+
+      await pool.execute("UPDATE appointments SET payment_status = 'ATENDIDA' WHERE id = ?", [aptId]);
+
+      const roomSid = `apt_${aptId}`;
+      liveDoctorRooms.delete(roomSid);
+
+      const closeText =
+        '✅ Consulta médica finalizada por el especialista. Todo el historial de esta conversación queda almacenado como constancia clínica.';
+      const [lastMsg] = await pool.execute(
+        'SELECT text FROM messages WHERE session_id = ? ORDER BY id DESC LIMIT 1',
+        [roomSid]
+      );
+      if (!lastMsg.length || lastMsg[0].text !== closeText) {
+        const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        await pool.execute(
+          'INSERT INTO messages (doctor_id, session_id, sender, text, time) VALUES (?, ?, ?, ?, ?)',
+          [aptRows[0].doctor_id || 1, roomSid, 'doctor', closeText, now]
+        );
+      }
+
+      res.status(200).json({ id: aptId, paymentStatus: 'ATENDIDA', consultationEnded: true });
     } catch {
       res.status(500).json({ error: 'No se pudo actualizar el estado de la teleconsulta.' });
     }
@@ -1872,11 +1931,16 @@ router.get('/prescriptions/:dni', async (req, res) => {
 // 5. SALA DE CONSULTA PRIVADA (EN VIVO MÉDICO ↔ PACIENTE + PRE-TRIAJE IA)
 // =====================================================
 
-router.post('/messages/mode', verifyToken, authorizeRoles('doctor', 'admin'), (req, res) => {
+router.post('/messages/mode', async (req, res) => {
   const sessionId = String(req.body.sessionId || '').trim();
   const live = Boolean(req.body.live);
   if (!sessionId) {
     return res.status(400).json({ error: 'Sala de consulta no especificada.' });
+  }
+  const authUser = getOptionalUser(req);
+  const isStaffSender = Boolean(authUser && (authUser.role === 'admin' || authUser.role === 'doctor'));
+  if (!isStaffSender && !sessionId.startsWith('apt_')) {
+    return res.status(403).json({ error: 'No autorizado para cambiar el modo de esta sala.' });
   }
   if (live) {
     liveDoctorRooms.add(sessionId);
@@ -1891,18 +1955,38 @@ router.get('/messages', async (req, res) => {
     await ensurePaymentsSchema();
     const doctorId = Number(req.query.doctorId) || 1;
     const requestedRoom = String(req.query.sessionId || '').trim();
-    const sessionId = requestedRoom.startsWith('apt_')
+    const isAptRoom = requestedRoom.startsWith('apt_');
+    const sessionId = isAptRoom
       ? requestedRoom
       : String(req.headers['x-client-session'] || requestedRoom || 'default').trim();
 
-    const [rows] = await pool.execute(
-      'SELECT id, doctor_id AS doctorId, sender, text, time FROM messages WHERE doctor_id = ? AND session_id = ? ORDER BY id ASC',
-      [doctorId, sessionId]
-    );
+    const [rows] = isAptRoom
+      ? await pool.execute(
+          'SELECT id, doctor_id AS doctorId, sender, text, time FROM messages WHERE session_id = ? ORDER BY id ASC',
+          [sessionId]
+        )
+      : await pool.execute(
+          'SELECT id, doctor_id AS doctorId, sender, text, time FROM messages WHERE doctor_id = ? AND session_id = ? ORDER BY id ASC',
+          [doctorId, sessionId]
+        );
+
+    let consultationEnded = false;
+    if (isAptRoom) {
+      const aptIdNum = Number(sessionId.replace('apt_', ''));
+      if (aptIdNum) {
+        const [aptRows] = await pool.execute(
+          'SELECT payment_status FROM appointments WHERE id = ? LIMIT 1',
+          [aptIdNum]
+        );
+        consultationEnded = aptRows[0]?.payment_status === 'ATENDIDA';
+      }
+    }
+
     if (req.query.withMeta === '1') {
       return res.status(200).json({
         messages: rows,
-        liveMode: liveDoctorRooms.has(sessionId)
+        liveMode: liveDoctorRooms.has(sessionId),
+        consultationEnded
       });
     }
     res.status(200).json(rows);
@@ -1933,11 +2017,22 @@ router.post(
 
       // Verificar que sea personal clínico o paciente con cita reservada/pagada
       let isAuthorizedChat = isStaffSender;
-      if (!isAuthorizedChat && sessionId.startsWith('apt_')) {
+      if (sessionId.startsWith('apt_')) {
         const aptIdNum = Number(sessionId.replace('apt_', ''));
         if (aptIdNum) {
-          const [aptRows] = await pool.execute('SELECT id FROM appointments WHERE id = ? LIMIT 1', [aptIdNum]);
-          isAuthorizedChat = aptRows.length > 0;
+          const [aptRows] = await pool.execute(
+            'SELECT id, payment_status FROM appointments WHERE id = ? LIMIT 1',
+            [aptIdNum]
+          );
+          if (aptRows.length > 0 && aptRows[0].payment_status === 'ATENDIDA') {
+            return res.status(400).json({
+              error: 'Esta consulta ya fue finalizada. El historial permanece guardado como evidencia clínica.',
+              consultationEnded: true
+            });
+          }
+          if (!isStaffSender) {
+            isAuthorizedChat = aptRows.length > 0;
+          }
         }
       }
       if (!isAuthorizedChat) {
@@ -1986,10 +2081,16 @@ router.post(
       }
 
       // Obtener los últimos 8 mensajes de esta sesión antes de insertar el nuevo para dar memoria real al bot
-      const [historyRows] = await pool.execute(
-        'SELECT sender, text FROM messages WHERE doctor_id = ? AND session_id = ? ORDER BY id DESC LIMIT 8',
-        [targetDocId, sessionId]
-      );
+      const isAptRoom = sessionId.startsWith('apt_');
+      const [historyRows] = isAptRoom
+        ? await pool.execute(
+            'SELECT sender, text FROM messages WHERE session_id = ? ORDER BY id DESC LIMIT 8',
+            [sessionId]
+          )
+        : await pool.execute(
+            'SELECT sender, text FROM messages WHERE doctor_id = ? AND session_id = ? ORDER BY id DESC LIMIT 8',
+            [targetDocId, sessionId]
+          );
       const history = [...historyRows].reverse();
 
       const [userRes] = await pool.execute(
@@ -1997,8 +2098,11 @@ router.post(
         [targetDocId, sessionId, 'user', text.trim(), now]
       );
 
-      // Si la sala está en modo médico en vivo, el bot NO interrumpe
-      if (liveDoctorRooms.has(sessionId) || mode === 'live') {
+      // Si el paciente eligió explícitamente IA, desactivar el bloqueo de liveMode; si está en modo vivo, el bot NO interrumpe
+      if (mode === 'ai') {
+        liveDoctorRooms.delete(sessionId);
+      }
+      if (mode === 'live' || (mode !== 'ai' && liveDoctorRooms.has(sessionId))) {
         liveDoctorRooms.add(sessionId);
         return res.status(201).json({
           userMessage: { id: userRes.insertId, doctorId: targetDocId, sender: 'user', text: text.trim(), time: now },

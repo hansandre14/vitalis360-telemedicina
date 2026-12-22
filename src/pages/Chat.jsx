@@ -1,6 +1,6 @@
 // src/pages/Chat.jsx
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { useLocation, Link } from 'react-router-dom';
+import { useLocation, useNavigate, Link } from 'react-router-dom';
 import { getRequestHeaders, getClientSessionId, resetChatSessionId } from '../utils/session';
 import { apiUrl } from '../utils/api';
 import './Chat.css';
@@ -42,6 +42,7 @@ const Chat = ({
   onServerOnline
 }) => {
   const location = useLocation();
+  const navigate = useNavigate();
   const [selectedDoc, setSelectedDoc] = useState(location.state?.activeDoctor || null);
   const [sessionId, setSessionId] = useState(() => getClientSessionId());
   const [messages, setMessages] = useState([]);
@@ -51,6 +52,10 @@ const Chat = ({
   const [inputValue, setInputValue] = useState('');
   const [isTyping, setIsTyping] = useState(false);
   const [remainingSeconds, setRemainingSeconds] = useState(30 * 60);
+  const [consultationEnded, setConsultationEnded] = useState(
+    Boolean(location.state?.activeAppointment?.paymentStatus === 'ATENDIDA')
+  );
+  const [endingConsultation, setEndingConsultation] = useState(false);
 
   // Validación por DNI para pacientes que pagaron en otro dispositivo o navegador
   const [dniInput, setDniInput] = useState('');
@@ -60,6 +65,8 @@ const Chat = ({
   const [verifiedAppointment, setVerifiedAppointment] = useState(null);
 
   const messagesEndRef = useRef(null);
+  const pollVersionRef = useRef(0);
+  const isSendingRef = useRef(false);
 
   const isStaff = Boolean(currentUser && (currentUser.role === 'admin' || currentUser.role === 'doctor'));
   const staffOpenedFromAgenda = Boolean(location.state?.fromAgenda || location.state?.activeDoctor);
@@ -93,9 +100,9 @@ const Chat = ({
     'Deseo orientarme sobre mis exámenes de laboratorio'
   ];
 
-  // Si entra un médico real a la sala de una cita, activa automáticamente el modo en vivo (pausa el bot)
+  // Si entra un médico real a la sala de una cita activa, activa automáticamente el modo en vivo (pausa el bot)
   useEffect(() => {
-    if (!hasAccess || !isStaff || !roomSessionId) return;
+    if (!hasAccess || !isStaff || !roomSessionId || consultationEnded) return;
     fetch(apiUrl('/api/messages/mode'), {
       method: 'POST',
       headers: getRequestHeaders({ 'Content-Type': 'application/json' }),
@@ -103,7 +110,7 @@ const Chat = ({
     })
       .then(() => setLiveMode(true))
       .catch(() => {});
-  }, [hasAccess, isStaff, roomSessionId]);
+  }, [hasAccess, isStaff, roomSessionId, consultationEnded]);
 
   const fetchRoomMessages = useCallback(
     async (silent = false) => {
@@ -111,6 +118,9 @@ const Chat = ({
         if (!silent) setLoadingChat(false);
         return;
       }
+      if (silent && isSendingRef.current) return;
+
+      const reqVersion = pollVersionRef.current;
       if (!silent) {
         setLoadingChat(true);
         setChatNotice('');
@@ -137,21 +147,34 @@ const Chat = ({
         );
         if (!msgRes.ok) throw new Error('Sincronizando historial');
         const payload = await msgRes.json();
+        if (silent && reqVersion !== pollVersionRef.current) return;
+
         const data = Array.isArray(payload) ? payload : (payload.messages || []);
 
-        if (!Array.isArray(payload) && typeof payload.liveMode === 'boolean') {
-          setLiveMode((prev) => (isStaff ? true : payload.liveMode || prev));
+        if (!Array.isArray(payload)) {
+          if (typeof payload.liveMode === 'boolean') {
+            setLiveMode((prev) => (isStaff ? true : payload.liveMode));
+          }
+          if (payload.consultationEnded) {
+            setConsultationEnded(true);
+          }
         }
 
         if (data.length > 0) {
-          setMessages(data);
+          setMessages((prev) => {
+            const seen = new Set(data.map((m) => String(m.id)));
+            const localExtras = prev.filter(
+              (m) => m.id !== 'welcome-msg' && !seen.has(String(m.id)) && Number(m.id) > 0
+            );
+            return [...data, ...localExtras];
+          });
         } else if (!silent) {
           setMessages([
             {
               id: 'welcome-msg',
               text: isStaff
                 ? `Sala en vivo abierta para atender a **${activeAppointment?.patientName || 'tu paciente'}**. Todos los mensajes que escribas aquí le llegarán al instante.`
-                : `Hola, bienvenido(a) a la Sala de Teleconsulta con **${targetDoc.name}** (**${targetDoc.specialty}**).\n\nPuedes conversar con el **Asistente Clínico IA** mientras esperas, o pulsar **"Médico en Vivo"** para chatear directamente con tu especialista.`,
+                : `Hola, bienvenido(a) a la Sala de Teleconsulta con **${targetDoc.name}** (**${targetDoc.specialty}**).\n\nPuedes conversar con el **Asistente Clínico IA** mientras esperas, o seleccionar **"Médico en Vivo"** en la barra superior para chatear directamente con tu especialista.`,
               sender: 'doctor',
               time: 'En línea'
             }
@@ -197,14 +220,14 @@ const Chat = ({
     return () => clearInterval(poll);
   }, [hasAccess, fetchRoomMessages]);
 
-  // Temporizador real de 30 minutos para el periodo de consulta
+  // Temporizador real de 30 minutos para el periodo de consulta (se detiene al finalizar)
   useEffect(() => {
-    if (!hasAccess) return;
+    if (!hasAccess || consultationEnded) return;
     const timer = setInterval(() => {
       setRemainingSeconds((prev) => (prev > 0 ? prev - 1 : 0));
     }, 1000);
     return () => clearInterval(timer);
-  }, [hasAccess]);
+  }, [hasAccess, consultationEnded]);
 
   const timerMinutes = String(Math.floor(remainingSeconds / 60)).padStart(2, '0');
   const timerSecs = String(remainingSeconds % 60).padStart(2, '0');
@@ -249,9 +272,44 @@ const Chat = ({
     }
   };
 
-  const handleToggleMode = () => {
-    if (isStaff) return;
-    setLiveMode((prev) => !prev);
+  const handleSelectMode = async (targetLive) => {
+    if (isStaff || consultationEnded) return;
+    pollVersionRef.current += 1;
+    setLiveMode(targetLive);
+    if (roomSessionId.startsWith('apt_')) {
+      try {
+        await fetch(apiUrl('/api/messages/mode'), {
+          method: 'POST',
+          headers: getRequestHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({ sessionId: roomSessionId, live: targetLive })
+        });
+      } catch {}
+    }
+  };
+
+  const handleFinishConsultation = async () => {
+    if (!isStaff || !activeAppointment?.id || consultationEnded) return;
+    if (!window.confirm('¿Deseas finalizar esta teleconsulta ahora? Se cerrará el envío de mensajes y el historial quedará guardado como evidencia clínica.')) {
+      return;
+    }
+    setEndingConsultation(true);
+    try {
+      const res = await fetch(apiUrl(`/api/appointments/${activeAppointment.id}/complete`), {
+        method: 'PUT',
+        headers: getRequestHeaders()
+      });
+      if (res.ok) {
+        setConsultationEnded(true);
+        pollVersionRef.current += 1;
+        await fetchRoomMessages(false);
+      } else {
+        setChatNotice('No se pudo finalizar la consulta en este momento.');
+      }
+    } catch {
+      setChatNotice('No se pudo conectar para finalizar la consulta.');
+    } finally {
+      setEndingConsultation(false);
+    }
   };
 
   const handleNewConsultation = () => {
@@ -261,7 +319,7 @@ const Chat = ({
   };
 
   const sendMessageText = async (textToSend) => {
-    if (!textToSend.trim()) return;
+    if (!textToSend.trim() || consultationEnded) return;
     setChatNotice('');
 
     if (XSS_CHAT_REGEX.test(textToSend)) {
@@ -275,6 +333,8 @@ const Chat = ({
     const isUsingLiveMode = isStaff || liveMode;
     setInputValue('');
     if (!isUsingLiveMode) setIsTyping(true);
+    isSendingRef.current = true;
+    pollVersionRef.current += 1;
 
     try {
       const response = await fetch(apiUrl('/api/messages'), {
@@ -295,27 +355,37 @@ const Chat = ({
 
       if (!response.ok) {
         setIsTyping(false);
+        if (data.consultationEnded) setConsultationEnded(true);
         setChatNotice(data.error || 'No pudimos entregar tu mensaje. Intenta nuevamente.');
         return;
       }
 
-      if (data.liveMode) {
-        setLiveMode(true);
+      if (typeof data.liveMode === 'boolean' && !isStaff) {
+        setLiveMode(data.liveMode);
       }
 
       if (data.userMessage) {
-        setMessages((prev) => [...prev.filter((m) => m.id !== 'welcome-msg'), data.userMessage]);
+        setMessages((prev) => {
+          const filtered = prev.filter((m) => m.id !== 'welcome-msg' && String(m.id) !== String(data.userMessage.id));
+          return [...filtered, data.userMessage];
+        });
       }
 
       if (data.doctorReply) {
         if (isStaff || data.liveMode) {
-          setMessages((prev) => [...prev.filter((m) => m.id !== 'welcome-msg'), data.doctorReply]);
+          setMessages((prev) => {
+            const filtered = prev.filter((m) => m.id !== 'welcome-msg' && String(m.id) !== String(data.doctorReply.id));
+            return [...filtered, data.doctorReply];
+          });
           setIsTyping(false);
         } else {
           setTimeout(() => {
             setIsTyping(false);
-            setMessages((prev) => [...prev, data.doctorReply]);
-          }, 550);
+            setMessages((prev) => {
+              const filtered = prev.filter((m) => m.id !== 'welcome-msg' && String(m.id) !== String(data.doctorReply.id));
+              return [...filtered, data.doctorReply];
+            });
+          }, 450);
         }
       } else {
         setIsTyping(false);
@@ -328,6 +398,8 @@ const Chat = ({
         'La sala de teleconsulta se está sincronizando en este momento. Pulsa en Reconectar para continuar.'
       );
       if (onServerError) onServerError();
+    } finally {
+      isSendingRef.current = false;
     }
   };
 
@@ -411,21 +483,13 @@ const Chat = ({
             </span>
           </div>
           <div className="chat-header-actions">
-            {!isStaff && (
-              <button
-                type="button"
-                className="btn-new-chat"
-                onClick={handleToggleMode}
-                title="Cambiar entre chat en vivo con tu médico y asistente IA"
-              >
-                <i className={`fas ${liveMode ? 'fa-robot' : 'fa-user-md'}`}></i>
-                {liveMode ? 'Usar IA' : 'Médico en Vivo'}
-              </button>
-            )}
-            <div className={`chat-timer-pill ${remainingSeconds <= 300 ? 'warning' : ''}`} title="Tiempo restante de la teleconsulta">
-              <i className="far fa-clock"></i> {timerMinutes}:{timerSecs}
+            <div
+              className={`chat-timer-pill ${consultationEnded ? '' : remainingSeconds <= 300 ? 'warning' : ''}`}
+              title="Tiempo restante de la teleconsulta"
+            >
+              <i className="far fa-clock"></i> {consultationEnded ? 'Finalizada' : `${timerMinutes}:${timerSecs}`}
             </div>
-            {isStaff && remainingSeconds <= 300 && (
+            {isStaff && !consultationEnded && remainingSeconds <= 300 && (
               <button
                 type="button"
                 className="btn-new-chat"
@@ -435,9 +499,21 @@ const Chat = ({
                 +15m
               </button>
             )}
+            {isStaff && activeAppointment?.id && !consultationEnded && (
+              <button
+                type="button"
+                className="btn-end-consultation"
+                onClick={handleFinishConsultation}
+                disabled={endingConsultation}
+                title="Finalizar la teleconsulta y guardar el historial"
+              >
+                <i className="fas fa-check-double"></i>{' '}
+                {endingConsultation ? 'Cerrando...' : 'Finalizar Consulta'}
+              </button>
+            )}
             <div className="chat-header-badge">
-              <i className={`fas ${isStaff || liveMode ? 'fa-signal' : 'fa-robot'}`}></i>{' '}
-              {isStaff || liveMode ? 'En Vivo' : 'IA Triaje'}
+              <i className={`fas ${consultationEnded ? 'fa-archive' : isStaff || liveMode ? 'fa-signal' : 'fa-robot'}`}></i>{' '}
+              {consultationEnded ? 'Historial' : isStaff || liveMode ? 'En Vivo' : 'IA Triaje'}
             </div>
             {!activeAppointment?.id && (
               <button
@@ -451,6 +527,32 @@ const Chat = ({
             )}
           </div>
         </div>
+
+        {!isStaff && !consultationEnded && (
+          <div className="chat-mode-switcher-bar">
+            <div className="mode-pills-group">
+              <button
+                type="button"
+                className={`mode-pill-btn ${!liveMode ? 'active-ai' : ''}`}
+                onClick={() => handleSelectMode(false)}
+              >
+                <i className="fas fa-robot"></i> Pre-Triaje IA (Bot)
+              </button>
+              <button
+                type="button"
+                className={`mode-pill-btn ${liveMode ? 'active-live' : ''}`}
+                onClick={() => handleSelectMode(true)}
+              >
+                <i className="fas fa-user-md"></i> Médico en Vivo
+              </button>
+            </div>
+            <span className="mode-status-hint">
+              {liveMode
+                ? 'Bot pausado: tus mensajes llegan directo a tu especialista.'
+                : 'Bot clínico activo: responde tus síntomas automáticamente.'}
+            </span>
+          </div>
+        )}
 
         {activeAppointment && (
           <div className="chat-apt-badge">
@@ -504,7 +606,7 @@ const Chat = ({
           <div ref={messagesEndRef} />
         </div>
 
-        {!isStaff && !liveMode && (
+        {!isStaff && !liveMode && !consultationEnded && (
           <div className="quick-prompts-bar">
             {quickPrompts.map((prompt, idx) => (
               <button
@@ -520,32 +622,50 @@ const Chat = ({
           </div>
         )}
 
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            sendMessageText(inputValue);
-          }}
-          className="chat-input-area"
-        >
-          <input
-            type="text"
-            disabled={isTimeExpired}
-            placeholder={
-              isTimeExpired
-                ? 'El periodo de 30 minutos de tu teleconsulta ha finalizado.'
-                : isStaff
-                  ? 'Escribe tu evaluación o indicación al paciente en vivo...'
-                  : liveMode
-                    ? 'Escribe tu mensaje para tu médico en vivo...'
-                    : 'Describe tus síntomas o responde las preguntas de triaje...'
-            }
-            value={inputValue}
-            onChange={(e) => setInputValue(e.target.value)}
-          />
-          <button type="submit" aria-label="Enviar mensaje" disabled={isTyping || isTimeExpired}>
-            <i className="fas fa-paper-plane"></i>
-          </button>
-        </form>
+        {consultationEnded ? (
+          <div className="chat-ended-banner">
+            <div className="chat-ended-text">
+              <i className="fas fa-check-circle"></i>
+              <span>
+                Consulta médica finalizada. Toda la conversación quedó almacenada como historial clínico.
+              </span>
+            </div>
+            {isStaff && (
+              <div className="chat-ended-actions">
+                <button type="button" className="btn-ended-rx" onClick={() => navigate('/login')}>
+                  <i className="fas fa-file-medical"></i> Emitir Receta / Volver a Agenda
+                </button>
+              </div>
+            )}
+          </div>
+        ) : (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              sendMessageText(inputValue);
+            }}
+            className="chat-input-area"
+          >
+            <input
+              type="text"
+              disabled={isTimeExpired}
+              placeholder={
+                isTimeExpired
+                  ? 'El periodo de 30 minutos de tu teleconsulta ha finalizado.'
+                  : isStaff
+                    ? 'Escribe tu evaluación o indicación al paciente en vivo...'
+                    : liveMode
+                      ? 'Escribe tu mensaje para tu médico en vivo...'
+                      : 'Describe tus síntomas o responde las preguntas de triaje...'
+              }
+              value={inputValue}
+              onChange={(e) => setInputValue(e.target.value)}
+            />
+            <button type="submit" aria-label="Enviar mensaje" disabled={isTyping || isTimeExpired}>
+              <i className="fas fa-paper-plane"></i>
+            </button>
+          </form>
+        )}
 
         <div className="chat-clinical-disclaimer">
           <i className="fas fa-shield-alt"></i>{' '}

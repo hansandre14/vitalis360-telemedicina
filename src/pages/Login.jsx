@@ -2,6 +2,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { apiUrl, assetUrl } from '../utils/api';
+import { printMedicalPrescription } from '../utils/printDocument';
 import './Login.css';
 
 const XSS_CHECK = /<\s*\/?\s*script|<|>|javascript:|onerror\s*=/i;
@@ -79,6 +80,7 @@ const Login = ({
   const [staffAccEmail, setStaffAccEmail] = useState('');
   const [staffAccPass, setStaffAccPass] = useState('');
   const [staffAccRole, setStaffAccRole] = useState('doctor');
+  const [staffAccDoctorId, setStaffAccDoctorId] = useState('');
   const [savingAcc, setSavingAcc] = useState(false);
 
   const pwdRules = evaluatePasswordRules(password);
@@ -624,7 +626,8 @@ const Login = ({
           name: staffAccName.trim(),
           email: staffAccEmail.trim(),
           password: staffAccPass,
-          role: staffAccRole
+          role: staffAccRole,
+          doctorId: staffAccRole === 'doctor' && staffAccDoctorId ? Number(staffAccDoctorId) : undefined
         })
       });
       const data = await res.json();
@@ -637,6 +640,7 @@ const Login = ({
       setStaffAccName('');
       setStaffAccEmail('');
       setStaffAccPass('');
+      setStaffAccDoctorId('');
       fetchRoleWorkspace();
     } catch {
       setSavingAcc(false);
@@ -1210,6 +1214,23 @@ const Login = ({
                           </select>
                         </div>
                       </div>
+                      {staffAccRole === 'doctor' && (
+                        <div className="form-group">
+                          <label>Vincular a Especialista del Directorio (para filtrar sus citas):</label>
+                          <select
+                            value={staffAccDoctorId}
+                            onChange={(e) => setStaffAccDoctorId(e.target.value)}
+                            className="role-select"
+                          >
+                            <option value="">-- Vincular automáticamente por nombre --</option>
+                            {doctorsList.map((d) => (
+                              <option key={d.id} value={d.id}>
+                                {d.name} ({d.specialty} • {d.cmp})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
                       <button type="submit" className="btn-login-submit" disabled={savingAcc}>
                         {savingAcc ? 'Creando acceso...' : 'Crear Cuenta Institucional'}
                       </button>
@@ -1295,7 +1316,8 @@ const Login = ({
                                 className="btn-agenda-chat"
                                 onClick={() => navigate('/chat', { state: { activeDoctor: apt.doctor, activeAppointment: apt, fromAgenda: true } })}
                               >
-                                <i className="fas fa-comments"></i> Atender en Sala
+                                <i className="fas fa-comments"></i>{' '}
+                                {apt.paymentStatus === 'ATENDIDA' ? 'Ver Historial' : 'Atender en Sala'}
                               </button>
                               <button
                                 type="button"
@@ -1404,7 +1426,7 @@ const Login = ({
                             <strong>VITALIS 360 — RECETA MÉDICA ELECTRÓNICA</strong>
                             <div className="rx-code-sub">Código Oficial: <code>{lastIssuedRx.prescription_code}</code></div>
                           </div>
-                          <button type="button" className="btn-refresh-mini no-print" onClick={() => window.print()}>
+                          <button type="button" className="btn-refresh-mini no-print" onClick={() => printMedicalPrescription(lastIssuedRx)}>
                             <i className="fas fa-print"></i> Imprimir / Guardar PDF
                           </button>
                         </div>
@@ -1443,6 +1465,13 @@ const Login = ({
                               <span>Diagnóstico: {rx.diagnosis}</span>
                               <small>Rp: {rx.medications}</small>
                             </div>
+                            <button
+                              type="button"
+                              className="btn-refresh-mini"
+                              onClick={() => printMedicalPrescription(rx)}
+                            >
+                              <i className="fas fa-print"></i> PDF
+                            </button>
                           </div>
                         ))}
                       </div>

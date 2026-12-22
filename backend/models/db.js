@@ -70,9 +70,11 @@ const initMySQL = async () => {
         email VARCHAR(120) NOT NULL UNIQUE,
         password_hash VARCHAR(255) NOT NULL,
         role ENUM('paciente', 'doctor', 'admin') DEFAULT 'paciente',
+        doctor_id INT DEFAULT NULL,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
       );
     `);
+    try { await pool.query(`ALTER TABLE users ADD COLUMN doctor_id INT DEFAULT NULL`); } catch {}
 
     // 3. Crear tabla de Doctores
     await pool.query(`
@@ -194,22 +196,24 @@ const initMySQL = async () => {
     // 6. Poblar Usuarios iniciales y cuentas individuales para los 6 especialistas (bcrypt)
     const salt = await bcrypt.genSalt(10);
     const seedUsers = [
-      ['Admin Vitalis', 'admin@vitalis.pe', 'admin123', 'admin'],
-      ['Dra. Elena Vargas', 'elena@vitalis.pe', 'doctor123', 'doctor'],
-      ['Dr. Carlos Ruiz', 'carlos@vitalis.pe', 'doctor123', 'doctor'],
-      ['Dra. Sofía Mendoza', 'sofia@vitalis.pe', 'doctor123', 'doctor'],
-      ['Dr. Jorge Cárdenas', 'jorge@vitalis.pe', 'doctor123', 'doctor'],
-      ['Dra. Valeria Quispe', 'valeria@vitalis.pe', 'doctor123', 'doctor'],
-      ['Dr. Martín Salazar', 'martin@vitalis.pe', 'doctor123', 'doctor'],
-      ['Hans Pérez', 'paciente@vitalis.pe', 'paciente123', 'paciente']
+      ['Admin Vitalis', 'admin@vitalis.pe', 'admin123', 'admin', null],
+      ['Dra. Elena Vargas', 'elena@vitalis.pe', 'doctor123', 'doctor', 1],
+      ['Dr. Carlos Ruiz', 'carlos@vitalis.pe', 'doctor123', 'doctor', 2],
+      ['Dra. Sofía Mendoza', 'sofia@vitalis.pe', 'doctor123', 'doctor', 3],
+      ['Dr. Jorge Cárdenas', 'jorge@vitalis.pe', 'doctor123', 'doctor', 4],
+      ['Dra. Valeria Quispe', 'valeria@vitalis.pe', 'doctor123', 'doctor', 5],
+      ['Dr. Martín Salazar', 'martin@vitalis.pe', 'doctor123', 'doctor', 6],
+      ['Hans Pérez', 'paciente@vitalis.pe', 'paciente123', 'paciente', null]
     ];
-    for (const [uName, uEmail, uPass, uRole] of seedUsers) {
-      const [exists] = await pool.execute('SELECT id FROM users WHERE email = ?', [uEmail]);
+    for (const [uName, uEmail, uPass, uRole, uDocId] of seedUsers) {
+      const [exists] = await pool.execute('SELECT id, doctor_id FROM users WHERE email = ?', [uEmail]);
       if (exists.length === 0) {
         await pool.execute(
-          'INSERT INTO users (name, email, password_hash, role) VALUES (?, ?, ?, ?)',
-          [uName, uEmail, await bcrypt.hash(uPass, salt), uRole]
+          'INSERT INTO users (name, email, password_hash, role, doctor_id) VALUES (?, ?, ?, ?, ?)',
+          [uName, uEmail, await bcrypt.hash(uPass, salt), uRole, uDocId]
         );
+      } else if (uDocId && !exists[0].doctor_id) {
+        await pool.execute('UPDATE users SET doctor_id = ? WHERE id = ?', [uDocId, exists[0].id]);
       }
     }
 

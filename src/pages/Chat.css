@@ -457,3 +457,109 @@
   color: #fecaca;
 }
 
+.btn-end-consultation {
+  background: #dc2626;
+  color: #ffffff;
+  border: 1px solid #f87171;
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: background 0.2s;
+}
+
+.btn-end-consultation:hover:not(:disabled) {
+  background: #b91c1c;
+}
+
+.chat-mode-switcher-bar {
+  background: #f1f5f9;
+  border-bottom: 1px solid #e2e8f0;
+  padding: 0.6rem 1.1rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.mode-pills-group {
+  display: inline-flex;
+  background: #e2e8f0;
+  padding: 3px;
+  border-radius: 10px;
+  gap: 4px;
+}
+
+.mode-pill-btn {
+  border: none;
+  background: transparent;
+  color: #475569;
+  padding: 6px 12px;
+  border-radius: 8px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: all 0.2s;
+}
+
+.mode-pill-btn.active-ai {
+  background: #0b2638;
+  color: #ffffff;
+  box-shadow: 0 2px 6px rgba(11, 38, 56, 0.18);
+}
+
+.mode-pill-btn.active-live {
+  background: #0e9f87;
+  color: #ffffff;
+  box-shadow: 0 2px 6px rgba(14, 159, 135, 0.22);
+}
+
+.mode-status-hint {
+  font-size: 0.74rem;
+  color: #475569;
+  font-weight: 600;
+}
+
+.chat-ended-banner {
+  background: #ecfdf5;
+  border-top: 1px solid #a7f3d0;
+  padding: 0.9rem 1.25rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.chat-ended-text {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #065f46;
+  font-size: 0.84rem;
+  font-weight: 700;
+}
+
+.btn-ended-rx {
+  background: #0b2638;
+  color: #ffffff;
+  border: none;
+  padding: 0.55rem 1rem;
+  border-radius: 8px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+

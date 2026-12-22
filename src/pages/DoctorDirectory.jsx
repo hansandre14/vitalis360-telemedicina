@@ -4,6 +4,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import DoctorCard from '../components/DoctorCard';
 import { getRequestHeaders } from '../utils/session';
 import { apiUrl } from '../utils/api';
+import { printPaymentReceipt } from '../utils/printDocument';
 import './DoctorDirectory.css';
 
 const XSS_PATTERN = /<\s*\/?\s*script|</i;
@@ -80,6 +81,7 @@ const DoctorDirectory = ({
   const [processingText, setProcessingText] = useState('');
   const [checkoutError, setCheckoutError] = useState('');
   const [receiptData, setReceiptData] = useState(null);
+  const [lastBookedAppointment, setLastBookedAppointment] = useState(null);
   const [idempotencyKey, setIdempotencyKey] = useState('');
 
   // Paso 1: Identificación del Paciente
@@ -597,6 +599,7 @@ const DoctorDirectory = ({
         await onAddAppointment(data.appointment);
       }
 
+      setLastBookedAppointment(data.appointment || null);
       setReceiptData(data.receipt);
       setIsProcessingPayment(false);
       setCheckoutStep(3);
@@ -631,6 +634,7 @@ const DoctorDirectory = ({
     setCheckoutStep(1);
     setCheckoutError('');
     setReceiptData(null);
+    setLastBookedAppointment(null);
     setExternalOrder(null);
     setCopiedExtLink(false);
   };
@@ -641,6 +645,7 @@ const DoctorDirectory = ({
     setCheckoutStep(1);
     setCheckoutError('');
     setReceiptData(null);
+    setLastBookedAppointment(null);
     setDocType('DNI');
     setPatientName('');
     setPatientDni('');
@@ -1638,7 +1643,7 @@ const DoctorDirectory = ({
                   <button
                     type="button"
                     className="btn-print-voucher"
-                    onClick={() => window.print()}
+                    onClick={() => printPaymentReceipt(receiptData)}
                   >
                     <i className="fas fa-print"></i> Imprimir PDF
                   </button>
@@ -1660,8 +1665,9 @@ const DoctorDirectory = ({
                     className="btn-confirm"
                     onClick={() => {
                       const d = bookingDoc;
+                      const aptObj = lastBookedAppointment;
                       resetAndCloseModal();
-                      navigate('/chat', { state: { activeDoctor: d } });
+                      navigate('/chat', { state: { activeDoctor: d, activeAppointment: aptObj } });
                     }}
                   >
                     Ingresar a Sala de Consulta <i className="fas fa-arrow-right"></i>
