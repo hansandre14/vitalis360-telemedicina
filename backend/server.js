@@ -72,6 +72,8 @@ for (const originUrl of rawExtraOrigins) {
 const allowedOrigins = new Set([
   'http://localhost:5173',
   'http://127.0.0.1:5173',
+  'https://vitalis360salud.xyz',
+  'https://www.vitalis360salud.xyz',
   ...expandedExtraOrigins
 ]);
 
@@ -80,10 +82,13 @@ app.use(
     origin: (origin, callback) => {
       if (!origin) return callback(null, true);
       const normalized = origin.replace(/\/$/, '');
-      if (allowedOrigins.has(normalized)) {
+      if (
+        allowedOrigins.has(normalized) ||
+        /^https:\/\/vitalis360-[a-z0-9-]+\.vercel\.app$/i.test(normalized)
+      ) {
         return callback(null, true);
       }
-      return callback(new Error('Origen no autorizado por política CORS de VITALIS 360.'));
+      return callback(null, false);
     },
     methods: ['GET', 'POST', 'PUT', 'DELETE'],
     allowedHeaders: ['Content-Type', 'Authorization', 'x-client-session']

@@ -1513,7 +1513,7 @@ router.get('/appointments/status/:dni', async (req, res) => {
         a.reason, a.payment_method AS paymentMethod,
         a.transaction_id AS transactionId, a.amount, a.payment_status AS paymentStatus,
         a.eps_reimbursement AS epsReimbursement,
-        d.name AS docName, d.specialty AS docSpecialty, d.cmp AS docCmp
+        d.id AS doctorId, d.name AS docName, d.specialty AS docSpecialty, d.cmp AS docCmp, d.avatar AS docAvatar
       FROM appointments a
       INNER JOIN doctors d ON a.doctor_id = d.id
       WHERE a.patient_name LIKE ?

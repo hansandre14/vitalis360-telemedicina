@@ -184,7 +184,7 @@ const Chat = ({
         name: latest.docName,
         specialty: latest.docSpecialty,
         cmp: latest.docCmp,
-        avatar: 'https://randomuser.me/api/portraits/women/44.jpg'
+        avatar: latest.docAvatar || 'https://randomuser.me/api/portraits/women/44.jpg'
       });
     } catch {
       setVerifyingDni(false);
