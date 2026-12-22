@@ -279,7 +279,9 @@ const Login = ({
             return;
           }
           setIssuedOtpPreview(data.verificationCode || '');
-          setSuccessMsg('Código de verificación generado. Ingrésalo abajo junto con tu nueva contraseña segura.');
+          setSuccessMsg(
+            data.message || 'Código de verificación generado. Ingrésalo abajo junto con tu nueva contraseña segura.'
+          );
           setForgotStep(2);
         } catch {
           setAuthLoading(false);
