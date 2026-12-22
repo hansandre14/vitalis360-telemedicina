@@ -1751,4 +1751,84 @@
   line-height: 1.4;
 }
 
+.slots-loading {
+  padding: 0.7rem;
+  background: #f8fafc;
+  border: 1px dashed #cbd5e1;
+  border-radius: 8px;
+  font-size: 0.8rem;
+  color: #64748b;
+  text-align: center;
+}
+
+.slots-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(74px, 1fr));
+  gap: 6px;
+  max-height: 150px;
+  overflow-y: auto;
+  padding: 4px 2px;
+}
+
+.slot-btn {
+  border: 1.5px solid #cbd5e1;
+  background: #ffffff;
+  color: #0b2638;
+  border-radius: 8px;
+  padding: 0.45rem 0.3rem;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1.15;
+  transition: all 0.15s;
+}
+
+.slot-btn:hover:not(:disabled) {
+  border-color: #109b83;
+  background: #ecfdf5;
+}
+
+.slot-btn.selected {
+  background: #109b83;
+  border-color: #109b83;
+  color: #ffffff;
+}
+
+.slot-btn.occupied {
+  background: #fef2f2;
+  border-color: #fecaca;
+  color: #dc2626;
+  cursor: not-allowed;
+}
+
+.slot-btn:disabled:not(.occupied) {
+  background: #f1f5f9;
+  color: #94a3b8;
+  border-color: #e2e8f0;
+  cursor: not-allowed;
+}
+
+.slot-btn small {
+  font-size: 0.58rem;
+  font-weight: 700;
+}
+
+.clinical-textarea {
+  width: 100%;
+  padding: 0.65rem 0.85rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  font-size: 0.84rem;
+  font-family: inherit;
+  resize: vertical;
+}
+
+.clinical-textarea:focus {
+  outline: none;
+  border-color: #109b83;
+}
+
 

@@ -50,6 +50,7 @@ const Chat = ({
   const [chatNotice, setChatNotice] = useState('');
   const [inputValue, setInputValue] = useState('');
   const [isTyping, setIsTyping] = useState(false);
+  const [remainingSeconds, setRemainingSeconds] = useState(30 * 60);
 
   // Validación por DNI para pacientes que pagaron en otro dispositivo o navegador
   const [dniInput, setDniInput] = useState('');
@@ -195,6 +196,19 @@ const Chat = ({
     }, 2500);
     return () => clearInterval(poll);
   }, [hasAccess, fetchRoomMessages]);
+
+  // Temporizador real de 30 minutos para el periodo de consulta
+  useEffect(() => {
+    if (!hasAccess) return;
+    const timer = setInterval(() => {
+      setRemainingSeconds((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [hasAccess]);
+
+  const timerMinutes = String(Math.floor(remainingSeconds / 60)).padStart(2, '0');
+  const timerSecs = String(remainingSeconds % 60).padStart(2, '0');
+  const isTimeExpired = remainingSeconds === 0;
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -408,6 +422,19 @@ const Chat = ({
                 {liveMode ? 'Usar IA' : 'Médico en Vivo'}
               </button>
             )}
+            <div className={`chat-timer-pill ${remainingSeconds <= 300 ? 'warning' : ''}`} title="Tiempo restante de la teleconsulta">
+              <i className="far fa-clock"></i> {timerMinutes}:{timerSecs}
+            </div>
+            {isStaff && remainingSeconds <= 300 && (
+              <button
+                type="button"
+                className="btn-new-chat"
+                onClick={() => setRemainingSeconds((prev) => prev + 15 * 60)}
+                title="Extender 15 minutos la consulta"
+              >
+                +15m
+              </button>
+            )}
             <div className="chat-header-badge">
               <i className={`fas ${isStaff || liveMode ? 'fa-signal' : 'fa-robot'}`}></i>{' '}
               {isStaff || liveMode ? 'En Vivo' : 'IA Triaje'}
@@ -502,17 +529,20 @@ const Chat = ({
         >
           <input
             type="text"
+            disabled={isTimeExpired}
             placeholder={
-              isStaff
-                ? 'Escribe tu evaluación o indicación al paciente en vivo...'
-                : liveMode
-                  ? 'Escribe tu mensaje para tu médico en vivo...'
-                  : 'Describe tus síntomas o responde las preguntas de triaje...'
+              isTimeExpired
+                ? 'El periodo de 30 minutos de tu teleconsulta ha finalizado.'
+                : isStaff
+                  ? 'Escribe tu evaluación o indicación al paciente en vivo...'
+                  : liveMode
+                    ? 'Escribe tu mensaje para tu médico en vivo...'
+                    : 'Describe tus síntomas o responde las preguntas de triaje...'
             }
             value={inputValue}
             onChange={(e) => setInputValue(e.target.value)}
           />
-          <button type="submit" aria-label="Enviar mensaje" disabled={isTyping}>
+          <button type="submit" aria-label="Enviar mensaje" disabled={isTyping || isTimeExpired}>
             <i className="fas fa-paper-plane"></i>
           </button>
         </form>

@@ -9,6 +9,18 @@ import './DoctorDirectory.css';
 const XSS_PATTERN = /<\s*\/?\s*script|</i;
 const PUBLIC_GATEWAY_KEY = 'pk_live_vitalis_360_checkout';
 
+const TIME_SLOTS_30M = [
+  '08:00', '08:30', '09:00', '09:30', '10:00', '10:30',
+  '11:00', '11:30', '12:00', '12:30', '14:00', '14:30',
+  '15:00', '15:30', '16:00', '16:30', '17:00', '17:30',
+  '18:00', '18:30', '19:00', '19:30'
+];
+
+function getLocalTodayIso() {
+  const d = new Date(Date.now() - new Date().getTimezoneOffset() * 60000);
+  return d.toISOString().slice(0, 10);
+}
+
 function isValidCardLuhn(cardStr) {
   const digits = String(cardStr || '').replace(/\D/g, '');
   if (digits.length < 13 || digits.length > 19) return false;
@@ -77,8 +89,13 @@ const DoctorDirectory = ({
   const [patientPhone, setPatientPhone] = useState('');
   const [confirmPhone, setConfirmPhone] = useState('');
   const [reniecStatus, setReniecStatus] = useState('idle');
+  const [selectedDate, setSelectedDate] = useState(() => getLocalTodayIso());
+  const [selectedSlot, setSelectedSlot] = useState('');
+  const [bookedSlots, setBookedSlots] = useState([]);
+  const [loadingSlots, setLoadingSlots] = useState(false);
   const [dateTime, setDateTime] = useState('');
   const [reason, setReason] = useState('');
+  const [clinicalHistory, setClinicalHistory] = useState('');
 
   // Paso 2: Cupón, Comprobante SUNAT, Reembolso EPS y Pasarelas
   const [couponInput, setCouponInput] = useState('');
@@ -109,9 +126,31 @@ const DoctorDirectory = ({
   const [creatingExtOrder, setCreatingExtOrder] = useState(false);
   const [copiedExtLink, setCopiedExtLink] = useState(false);
 
-  const minDateTime = new Date(Date.now() - new Date().getTimezoneOffset() * 60000)
-    .toISOString()
-    .slice(0, 16);
+  const minDate = getLocalTodayIso();
+
+  useEffect(() => {
+    if (!bookingDoc?.id || !selectedDate) return;
+    let active = true;
+    setLoadingSlots(true);
+    setSelectedSlot('');
+    fetch(apiUrl(`/api/doctors/${bookingDoc.id}/booked-slots?date=${encodeURIComponent(selectedDate)}`))
+      .then((res) => (res.ok ? res.json() : { bookedTimes: [] }))
+      .then((data) => {
+        if (active) {
+          setBookedSlots(Array.isArray(data.bookedTimes) ? data.bookedTimes : []);
+          setLoadingSlots(false);
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setBookedSlots([]);
+          setLoadingSlots(false);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [bookingDoc, selectedDate]);
 
   useEffect(() => {
     if (location.state?.preselectedSpecialty) {
@@ -396,13 +435,16 @@ const DoctorDirectory = ({
       return;
     }
 
-    if (!dateTime) {
-      setCheckoutError('Seleccione la fecha y hora para su teleconsulta.');
+    if (!selectedDate || !selectedSlot) {
+      setCheckoutError('Seleccione una fecha y un bloque horario de 30 minutos disponible.');
       return;
     }
 
-    if (new Date(dateTime) < new Date(Date.now() - 60000)) {
-      setCheckoutError('No es posible agendar una teleconsulta en una fecha u hora pasada.');
+    const combinedDateTime = `${selectedDate} ${selectedSlot}`;
+    setDateTime(combinedDateTime);
+
+    if (XSS_PATTERN.test(clinicalHistory) || /[<>]/.test(clinicalHistory)) {
+      setCheckoutError('Por seguridad, no se permite ingresar etiquetas especiales en antecedentes clínicos.');
       return;
     }
 
@@ -519,8 +561,9 @@ const DoctorDirectory = ({
           docType,
           patientDni: patientDni.trim(),
           patientPhone: patientPhone.trim(),
-          dateTime,
+          dateTime: dateTime || `${selectedDate} ${selectedSlot}`,
           reason: reason.trim(),
+          clinicalHistory: clinicalHistory.trim(),
           paymentMethod,
           invoiceType,
           rucNumber: rucNumber.trim(),
@@ -604,8 +647,12 @@ const DoctorDirectory = ({
     setPatientPhone('');
     setConfirmPhone('');
     setReniecStatus('idle');
+    setSelectedDate(getLocalTodayIso());
+    setSelectedSlot('');
+    setBookedSlots([]);
     setDateTime('');
     setReason('');
+    setClinicalHistory('');
     setCardNumber('');
     setCardHolder('');
     setCardExpiry('');
@@ -1021,13 +1068,13 @@ const DoctorDirectory = ({
 
                 <div className="form-row-2">
                   <div className="form-group">
-                    <label>Fecha y Hora de Teleconsulta:</label>
+                    <label>Fecha de Teleconsulta:</label>
                     <input
-                      type="datetime-local"
+                      type="date"
                       required
-                      min={minDateTime}
-                      value={dateTime}
-                      onChange={(e) => setDateTime(e.target.value)}
+                      min={minDate}
+                      value={selectedDate}
+                      onChange={(e) => setSelectedDate(e.target.value)}
                     />
                   </div>
                   <div className="form-group">
@@ -1040,6 +1087,51 @@ const DoctorDirectory = ({
                       onChange={(e) => setReason(e.target.value)}
                     />
                   </div>
+                </div>
+
+                <div className="form-group">
+                  <label>
+                    Horario Disponible (Bloques de 30 min — {bookingDoc.name}):
+                  </label>
+                  {loadingSlots ? (
+                    <div className="slots-loading">
+                      <i className="fas fa-circle-notch fa-spin"></i> Consultando horarios disponibles...
+                    </div>
+                  ) : (
+                    <div className="slots-grid">
+                      {TIME_SLOTS_30M.map((slot) => {
+                        const isOccupied = bookedSlots.includes(slot);
+                        const isPastToday =
+                          selectedDate === minDate &&
+                          new Date(`${selectedDate}T${slot}:00`) < new Date();
+                        const disabled = isOccupied || isPastToday;
+                        return (
+                          <button
+                            key={slot}
+                            type="button"
+                            disabled={disabled}
+                            className={`slot-btn ${selectedSlot === slot ? 'selected' : ''} ${isOccupied ? 'occupied' : ''}`}
+                            onClick={() => setSelectedSlot(slot)}
+                            title={isOccupied ? 'Horario ya reservado' : `Reservar ${slot} (30 min)`}
+                          >
+                            {slot}
+                            {isOccupied && <small>Ocupado</small>}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                <div className="form-group">
+                  <label>Antecedentes Clínicos (Opcional — Alergias, enfermedades o medicación actual):</label>
+                  <textarea
+                    rows="2"
+                    className="clinical-textarea"
+                    placeholder="Ej. Alergia a penicilina, hipertensión controlada, toma losartán 50mg..."
+                    value={clinicalHistory}
+                    onChange={(e) => setClinicalHistory(e.target.value)}
+                  />
                 </div>
 
                 <div className="modal-actions">
@@ -1463,6 +1555,7 @@ const DoctorDirectory = ({
             {/* PASO 3: COMPROBANTE ELECTRÓNICO LIMPIO */}
             {checkoutStep === 3 && receiptData && (
               <div className="success-message">
+                <div id="printable-receipt-sheet" className="printable-document">
                 <div className="success-icon-circle"><i className="fas fa-check"></i></div>
                 <span className="voucher-pill">
                   {receiptData.invoiceType === 'FACTURA' ? 'FACTURA ELECTRÓNICA' : 'BOLETA ELECTRÓNICA'} •{' '}
@@ -1471,7 +1564,7 @@ const DoctorDirectory = ({
                 <h2>¡Reserva Confirmada con Éxito!</h2>
                 <p>
                   Tu teleconsulta con <strong>{bookingDoc.name}</strong> quedó programada para el{' '}
-                  <strong>{receiptData.dateTime}</strong>.
+                  <strong>{receiptData.dateTime}</strong> (duración: <strong>30 minutos</strong>).
                 </p>
 
                 <div className="ticket-summary">
@@ -1532,8 +1625,9 @@ const DoctorDirectory = ({
                     <strong className="paid-tag">S/ {Number(receiptData.total).toFixed(2)}</strong>
                   </div>
                 </div>
+                </div>
 
-                <div className="voucher-extra-buttons">
+                <div className="voucher-extra-buttons no-print">
                   <button
                     type="button"
                     className="btn-whatsapp-notify"
@@ -1550,7 +1644,7 @@ const DoctorDirectory = ({
                   </button>
                 </div>
 
-                <div className="success-actions">
+                <div className="success-actions no-print">
                   <button
                     type="button"
                     className="btn-cancel"

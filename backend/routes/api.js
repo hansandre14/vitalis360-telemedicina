@@ -596,6 +596,30 @@ router.get('/doctors/:id', async (req, res) => {
   }
 });
 
+// Horarios ocupados por fecha para evitar cruce de citas (bloques de 30 minutos)
+router.get('/doctors/:id/booked-slots', async (req, res) => {
+  try {
+    const docId = Number(req.params.id);
+    const date = String(req.query.date || '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      return res.status(400).json({ error: 'Formato de fecha inválido (YYYY-MM-DD).' });
+    }
+    const [rows] = await pool.execute(
+      "SELECT date_time FROM appointments WHERE doctor_id = ? AND date_time LIKE ? AND payment_status != 'CANCELADA'",
+      [docId, `${date}%`]
+    );
+    const bookedTimes = rows
+      .map((r) => {
+        const match = String(r.date_time || '').match(/(\d{2}:\d{2})/);
+        return match ? match[1] : null;
+      })
+      .filter(Boolean);
+    res.status(200).json({ date, bookedTimes: Array.from(new Set(bookedTimes)) });
+  } catch {
+    res.status(500).json({ error: 'No se pudo consultar la disponibilidad horaria.' });
+  }
+});
+
 router.post(
   '/doctors',
   verifyToken,
@@ -1235,6 +1259,7 @@ async function ensurePaymentsSchema() {
   try { await pool.query(`ALTER TABLE appointments ADD COLUMN user_id INT DEFAULT NULL`); } catch {}
   try { await pool.query(`ALTER TABLE appointments ADD COLUMN session_id VARCHAR(80) DEFAULT NULL`); } catch {}
   try { await pool.query(`ALTER TABLE appointments ADD COLUMN eps_reimbursement VARCHAR(60) DEFAULT NULL`); } catch {}
+  try { await pool.query(`ALTER TABLE appointments ADD COLUMN clinical_history TEXT DEFAULT NULL`); } catch {}
   try { await pool.query(`ALTER TABLE messages ADD COLUMN session_id VARCHAR(80) DEFAULT 'default'`); } catch {}
   try { await pool.query(`DELETE FROM appointments WHERE payment_status = 'PENDIENTE'`); } catch {}
   schemaVerified = true;
@@ -1267,6 +1292,7 @@ router.post(
         patientPhone = '',
         dateTime,
         reason,
+        clinicalHistory = '',
         paymentMethod,
         invoiceType = 'BOLETA',
         rucNumber = '',
@@ -1309,13 +1335,26 @@ router.post(
         [doctor.id, formattedDate]
       );
 
-      const [existingSlot] = await pool.execute(
-        'SELECT id FROM appointments WHERE doctor_id = ? AND date_time = ?',
-        [doctor.id, formattedDate]
+      // Validar cruce de horario en bloques de 30 minutos para el mismo especialista y fecha
+      const targetDatePart = formattedDate.slice(0, 10);
+      const timeMatch = formattedDate.match(/(\d{2}):(\d{2})/);
+      const targetMinutes = timeMatch ? Number(timeMatch[1]) * 60 + Number(timeMatch[2]) : null;
+
+      const [sameDaySlots] = await pool.execute(
+        'SELECT id, date_time FROM appointments WHERE doctor_id = ? AND date_time LIKE ?',
+        [doctor.id, `${targetDatePart}%`]
       );
-      if (existingSlot.length > 0) {
+      const hasOverlap = sameDaySlots.some((row) => {
+        if (String(row.date_time) === formattedDate) return true;
+        if (targetMinutes === null) return false;
+        const m = String(row.date_time || '').match(/(\d{2}):(\d{2})/);
+        if (!m) return false;
+        const existingMin = Number(m[1]) * 60 + Number(m[2]);
+        return Math.abs(existingMin - targetMinutes) < 30;
+      });
+      if (hasOverlap) {
         return res.status(400).json({
-          error: `El especialista ${doctor.name} ya cuenta con una teleconsulta reservada para el horario ${formattedDate}. Por favor elija otra hora.`
+          error: `El especialista ${doctor.name} ya cuenta con una teleconsulta reservada cerca de ${formattedDate} (bloques de 30 min). Por favor elige otro horario.`
         });
       }
 
@@ -1396,12 +1435,13 @@ router.post(
       const transactionId = `${seriePrefix}-${correlative}`;
       const formattedPatient = `${patientName.trim()} (${docType}: ${patientDni.trim()})`;
       const cleanEps = epsReimbursement ? String(epsReimbursement).trim() : null;
+      const cleanHistory = clinicalHistory ? String(clinicalHistory).trim() : null;
 
       await pool.execute(
         `INSERT INTO appointments 
-          (id, doctor_id, user_id, session_id, patient_name, date_time, reason, payment_method, transaction_id, amount, payment_status, eps_reimbursement) 
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDIENTE', ?)`,
-        [aptId, doctor.id, authUser?.id || null, clientSession, formattedPatient, formattedDate, reason.trim(), paymentMethod, transactionId, quote.totalSoles, cleanEps]
+          (id, doctor_id, user_id, session_id, patient_name, date_time, reason, clinical_history, payment_method, transaction_id, amount, payment_status, eps_reimbursement) 
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDIENTE', ?)`,
+        [aptId, doctor.id, authUser?.id || null, clientSession, formattedPatient, formattedDate, reason.trim(), cleanHistory, paymentMethod, transactionId, quote.totalSoles, cleanEps]
       );
 
       await pool.execute(
@@ -1444,6 +1484,7 @@ router.post(
         patientName: formattedPatient,
         dateTime: formattedDate,
         reason: reason.trim(),
+        clinicalHistory: cleanHistory,
         paymentMethod,
         transactionId,
         amount: quote.totalSoles,
@@ -1554,7 +1595,7 @@ router.get('/appointments', async (req, res) => {
     let sql = `
       SELECT 
         a.id, a.patient_name AS patientName, a.date_time AS dateTime, 
-        a.reason, a.payment_method AS paymentMethod,
+        a.reason, a.clinical_history AS clinicalHistory, a.payment_method AS paymentMethod,
         a.transaction_id AS transactionId, a.amount, a.payment_status AS paymentStatus,
         a.eps_reimbursement AS epsReimbursement,
         d.id AS docId, d.name AS docName, d.specialty AS docSpecialty, 
@@ -1564,8 +1605,18 @@ router.get('/appointments', async (req, res) => {
     `;
     const params = [];
 
-    if (authUser && (authUser.role === 'admin' || authUser.role === 'doctor')) {
+    if (authUser && authUser.role === 'admin') {
       sql += ' ORDER BY a.id DESC';
+    } else if (authUser && authUser.role === 'doctor') {
+      const [docMatch] = await pool.execute(
+        'SELECT id FROM doctors WHERE LOWER(name) = LOWER(?) LIMIT 1',
+        [authUser.name]
+      );
+      if (docMatch.length === 0) {
+        return res.status(200).json([]);
+      }
+      sql += ' WHERE a.doctor_id = ? ORDER BY a.id DESC';
+      params.push(docMatch[0].id);
     } else if (authUser) {
       sql += ' WHERE a.user_id = ? OR (a.session_id IS NOT NULL AND a.session_id = ?) ORDER BY a.id DESC';
       params.push(authUser.id, clientSession || '__none__');
@@ -1582,6 +1633,7 @@ router.get('/appointments', async (req, res) => {
       patientName: r.patientName,
       dateTime: r.dateTime,
       reason: r.reason,
+      clinicalHistory: r.clinicalHistory || '',
       paymentMethod: r.paymentMethod,
       transactionId: r.transactionId || `B001-${r.id}`,
       amount: r.amount ? Number(r.amount) : Number(r.docPrice),
@@ -1742,8 +1794,17 @@ router.post(
   validateRequest,
   async (req, res) => {
     try {
-      const { patientName, patientDni, doctorName, doctorCmp, specialty, diagnosis, medications, indications } = req.body;
+      const { patientName, patientDni, diagnosis, medications, indications } = req.body;
       const code = `REC-VTL-${Date.now().toString().slice(-6)}`;
+
+      // Usar CMP y especialidad reales del médico autenticado
+      const [docProfileRows] = await pool.execute(
+        'SELECT name, cmp, specialty FROM doctors WHERE LOWER(name) = LOWER(?) LIMIT 1',
+        [req.user.name]
+      );
+      const signerName = docProfileRows[0]?.name || req.user.name;
+      const signerCmp = docProfileRows[0]?.cmp || 'CMP 064821';
+      const signerSpec = docProfileRows[0]?.specialty || 'Medicina General';
 
       await pool.execute(
         `INSERT INTO prescriptions 
@@ -1753,9 +1814,9 @@ router.post(
           code,
           patientName.trim(),
           patientDni.trim(),
-          (doctorName || req.user.name).trim(),
-          (doctorCmp || 'CMP 064821').trim(),
-          (specialty || 'Medicina General').trim(),
+          signerName,
+          signerCmp,
+          signerSpec,
           diagnosis.trim(),
           medications.trim(),
           indications.trim()
@@ -1766,9 +1827,9 @@ router.post(
         prescription_code: code,
         patient_name: patientName.trim(),
         patient_dni: patientDni.trim(),
-        doctor_name: (doctorName || req.user.name).trim(),
-        doctor_cmp: (doctorCmp || 'CMP 064821').trim(),
-        specialty: (specialty || 'Medicina General').trim(),
+        doctor_name: signerName,
+        doctor_cmp: signerCmp,
+        specialty: signerSpec,
         diagnosis: diagnosis.trim(),
         medications: medications.trim(),
         indications: indications.trim()
@@ -1781,7 +1842,14 @@ router.post(
 
 router.get('/prescriptions', verifyToken, authorizeRoles('doctor', 'admin'), async (req, res) => {
   try {
-    const [rows] = await pool.query('SELECT * FROM prescriptions ORDER BY id DESC LIMIT 50');
+    if (req.user.role === 'admin') {
+      const [rows] = await pool.query('SELECT * FROM prescriptions ORDER BY id DESC LIMIT 50');
+      return res.status(200).json(rows);
+    }
+    const [rows] = await pool.execute(
+      'SELECT * FROM prescriptions WHERE LOWER(doctor_name) = LOWER(?) ORDER BY id DESC LIMIT 50',
+      [req.user.name]
+    );
     res.status(200).json(rows);
   } catch {
     res.status(500).json({ error: 'No se pudo consultar el historial de recetas médicas.' });

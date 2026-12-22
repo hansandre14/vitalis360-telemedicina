@@ -806,11 +806,11 @@
   body * {
     visibility: hidden;
   }
-  #printable-rx-sheet,
-  #printable-rx-sheet * {
+  .printable-document,
+  .printable-document * {
     visibility: visible;
   }
-  #printable-rx-sheet {
+  .printable-document {
     position: absolute;
     left: 0;
     top: 0;

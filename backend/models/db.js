@@ -124,6 +124,9 @@ const initMySQL = async () => {
     try {
       await pool.query(`ALTER TABLE appointments ADD COLUMN eps_reimbursement VARCHAR(60) DEFAULT NULL`);
     } catch {}
+    try {
+      await pool.query(`ALTER TABLE appointments ADD COLUMN clinical_history TEXT DEFAULT NULL`);
+    } catch {}
 
     // 4.5. Crear tabla de Transacciones de Pasarela de Pagos (E-Commerce Semana 8 y 9)
     await pool.query(`
@@ -188,18 +191,26 @@ const initMySQL = async () => {
     `);
     try { await pool.query(`ALTER TABLE messages ADD COLUMN session_id VARCHAR(80) DEFAULT 'default'`); } catch {}
 
-    // 6. Poblar Usuarios iniciales con contraseñas encriptadas (bcrypt) si está vacía
-    const [userRows] = await pool.query('SELECT COUNT(*) AS count FROM users');
-    if (userRows[0].count === 0) {
-      const salt = await bcrypt.genSalt(10);
-      await pool.query(
-        'INSERT INTO users (name, email, password_hash, role) VALUES (?, ?, ?, ?), (?, ?, ?, ?), (?, ?, ?, ?)',
-        [
-          'Admin Vitalis', 'admin@vitalis.pe', await bcrypt.hash('admin123', salt), 'admin',
-          'Dra. Elena Vargas', 'elena@vitalis.pe', await bcrypt.hash('doctor123', salt), 'doctor',
-          'Hans Pérez', 'paciente@vitalis.pe', await bcrypt.hash('paciente123', salt), 'paciente'
-        ]
-      );
+    // 6. Poblar Usuarios iniciales y cuentas individuales para los 6 especialistas (bcrypt)
+    const salt = await bcrypt.genSalt(10);
+    const seedUsers = [
+      ['Admin Vitalis', 'admin@vitalis.pe', 'admin123', 'admin'],
+      ['Dra. Elena Vargas', 'elena@vitalis.pe', 'doctor123', 'doctor'],
+      ['Dr. Carlos Ruiz', 'carlos@vitalis.pe', 'doctor123', 'doctor'],
+      ['Dra. Sofía Mendoza', 'sofia@vitalis.pe', 'doctor123', 'doctor'],
+      ['Dr. Jorge Cárdenas', 'jorge@vitalis.pe', 'doctor123', 'doctor'],
+      ['Dra. Valeria Quispe', 'valeria@vitalis.pe', 'doctor123', 'doctor'],
+      ['Dr. Martín Salazar', 'martin@vitalis.pe', 'doctor123', 'doctor'],
+      ['Hans Pérez', 'paciente@vitalis.pe', 'paciente123', 'paciente']
+    ];
+    for (const [uName, uEmail, uPass, uRole] of seedUsers) {
+      const [exists] = await pool.execute('SELECT id FROM users WHERE email = ?', [uEmail]);
+      if (exists.length === 0) {
+        await pool.execute(
+          'INSERT INTO users (name, email, password_hash, role) VALUES (?, ?, ?, ?)',
+          [uName, uEmail, await bcrypt.hash(uPass, salt), uRole]
+        );
+      }
     }
 
     // 7. Poblar Doctores iniciales si está vacía

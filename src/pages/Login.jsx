@@ -121,11 +121,13 @@ const Login = ({
 
     try {
       if (currentUser.role === 'admin') {
-        const [docRes, payRes, metricsRes, accRes] = await Promise.all([
+        const [docRes, payRes, metricsRes, accRes, aptRes, rxRes] = await Promise.all([
           fetch(apiUrl('/api/doctors')),
           fetch(apiUrl('/api/payments'), { headers: authHeaders }),
           fetch(apiUrl('/api/admin/metrics'), { headers: authHeaders }),
-          fetch(apiUrl('/api/admin/users'), { headers: authHeaders })
+          fetch(apiUrl('/api/admin/users'), { headers: authHeaders }),
+          fetch(apiUrl('/api/appointments'), { headers: authHeaders }),
+          fetch(apiUrl('/api/prescriptions'), { headers: authHeaders })
         ]);
         if (docRes.ok) {
           const docData = await docRes.json();
@@ -142,6 +144,14 @@ const Login = ({
         if (accRes.ok) {
           const accData = await accRes.json();
           if (Array.isArray(accData)) setStaffAccountsList(accData);
+        }
+        if (aptRes.ok) {
+          const aptData = await aptRes.json();
+          if (Array.isArray(aptData)) setDoctorAgenda(aptData);
+        }
+        if (rxRes.ok) {
+          const rxData = await rxRes.json();
+          if (Array.isArray(rxData)) setRxHistoryList(rxData);
         }
       } else if (currentUser.role === 'doctor') {
         const [aptRes, rxRes] = await Promise.all([
@@ -923,6 +933,13 @@ const Login = ({
                   >
                     <i className="fas fa-user-plus"></i> Accesos Institucionales
                   </button>
+                  <button
+                    type="button"
+                    className={`admin-tab-btn ${adminTab === 'all_agenda' ? 'active' : ''}`}
+                    onClick={() => setAdminTab('all_agenda')}
+                  >
+                    <i className="fas fa-calendar-alt"></i> Agenda Global ({doctorAgenda.length})
+                  </button>
                 </div>
 
                 {adminTab === 'staff' && (
@@ -1117,6 +1134,34 @@ const Login = ({
                   </div>
                 )}
 
+                {adminTab === 'all_agenda' && (
+                  <div className="payments-audit-box">
+                    <div className="crud-box-header">
+                      <h3>Agenda Global y Recetas de toda la Clínica (Solo Administrador)</h3>
+                      <button type="button" className="btn-refresh-mini" onClick={fetchRoleWorkspace}>
+                        <i className="fas fa-sync-alt"></i> Actualizar
+                      </button>
+                    </div>
+                    <div className="doctor-agenda-list">
+                      {doctorAgenda.map((apt) => (
+                        <div key={apt.id} className="doctor-agenda-card">
+                          <div className="agenda-info">
+                            <strong>{apt.patientName}</strong>
+                            <span>
+                              <i className="far fa-clock"></i> {apt.dateTime} • <strong>{apt.doctor?.name}</strong> ({apt.doctor?.specialty})
+                            </span>
+                            <small>Motivo: {apt.reason}</small>
+                            {apt.clinicalHistory && <small>Antecedentes: {apt.clinicalHistory}</small>}
+                          </div>
+                          <span className={apt.paymentStatus === 'ATENDIDA' ? 'status-atendida-pill' : 'status-approved-pill'}>
+                            {apt.paymentStatus || 'PAGADO'}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 {adminTab === 'accounts' && (
                   <div className="admin-workspace">
                     <form onSubmit={handleCreateStaffAccount} className="admin-crud-box">
@@ -1240,6 +1285,9 @@ const Login = ({
                                 <i className="far fa-clock"></i> {apt.dateTime} • <strong>{apt.doctor?.name}</strong>
                               </span>
                               <small>Motivo: {apt.reason}</small>
+                              {apt.clinicalHistory && (
+                                <small><strong>Antecedentes:</strong> {apt.clinicalHistory}</small>
+                              )}
                             </div>
                             <div className="agenda-actions">
                               <button
@@ -1350,7 +1398,7 @@ const Login = ({
                     </form>
 
                     {lastIssuedRx && (
-                      <div id="printable-rx-sheet" className="rx-issued-preview">
+                      <div id="printable-rx-sheet" className="rx-issued-preview printable-document">
                         <div className="rx-preview-head">
                           <div>
                             <strong>VITALIS 360 — RECETA MÉDICA ELECTRÓNICA</strong>
