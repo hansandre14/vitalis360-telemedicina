@@ -798,6 +798,11 @@
 }
 
 @media print {
+  html,
+  body {
+    height: auto !important;
+    overflow: visible !important;
+  }
   body * {
     visibility: hidden;
   }
@@ -806,10 +811,12 @@
     visibility: visible;
   }
   #printable-rx-sheet {
-    position: fixed;
+    position: absolute;
     left: 0;
     top: 0;
     width: 100%;
+    page-break-inside: avoid;
+    break-inside: avoid;
     background: #ffffff;
     border: 2px solid #0b2638;
     padding: 2rem;

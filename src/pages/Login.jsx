@@ -52,6 +52,7 @@ const Login = ({
   const [adminTab, setAdminTab] = useState('staff'); // Admin: 'staff' | 'payments' | 'accounts' ; Doctor: 'agenda' | 'prescriptions' | 'rx_history'
   const [doctorsList, setDoctorsList] = useState([]);
   const [paymentsList, setPaymentsList] = useState([]);
+  const [staffAccountsList, setStaffAccountsList] = useState([]);
   const [doctorAgenda, setDoctorAgenda] = useState([]);
   const [rxHistoryList, setRxHistoryList] = useState([]);
   const [adminMetrics, setAdminMetrics] = useState(null);
@@ -120,10 +121,11 @@ const Login = ({
 
     try {
       if (currentUser.role === 'admin') {
-        const [docRes, payRes, metricsRes] = await Promise.all([
+        const [docRes, payRes, metricsRes, accRes] = await Promise.all([
           fetch(apiUrl('/api/doctors')),
           fetch(apiUrl('/api/payments'), { headers: authHeaders }),
-          fetch(apiUrl('/api/admin/metrics'), { headers: authHeaders })
+          fetch(apiUrl('/api/admin/metrics'), { headers: authHeaders }),
+          fetch(apiUrl('/api/admin/users'), { headers: authHeaders })
         ]);
         if (docRes.ok) {
           const docData = await docRes.json();
@@ -136,6 +138,10 @@ const Login = ({
         if (metricsRes.ok) {
           const mData = await metricsRes.json();
           setAdminMetrics(mData);
+        }
+        if (accRes.ok) {
+          const accData = await accRes.json();
+          if (Array.isArray(accData)) setStaffAccountsList(accData);
         }
       } else if (currentUser.role === 'doctor') {
         const [aptRes, rxRes] = await Promise.all([
@@ -621,6 +627,7 @@ const Login = ({
       setStaffAccName('');
       setStaffAccEmail('');
       setStaffAccPass('');
+      fetchRoleWorkspace();
     } catch {
       setSavingAcc(false);
       setErrorMsg('No se pudo crear la cuenta institucional.');
@@ -1111,56 +1118,79 @@ const Login = ({
                 )}
 
                 {adminTab === 'accounts' && (
-                  <form onSubmit={handleCreateStaffAccount} className="admin-crud-box">
-                    <div className="crud-box-header">
-                      <h3>Crear Acceso para Personal Médico o Administrativo</h3>
+                  <div className="admin-workspace">
+                    <form onSubmit={handleCreateStaffAccount} className="admin-crud-box">
+                      <div className="crud-box-header">
+                        <h3>Crear Acceso para Personal Médico o Administrativo</h3>
+                      </div>
+                      <div className="form-row-2">
+                        <div className="form-group">
+                          <label>Nombre Completo:</label>
+                          <input
+                            type="text"
+                            required
+                            placeholder="Ej. Dr. Carlos Ruiz"
+                            value={staffAccName}
+                            onChange={(e) => validateSafeInput(e.target.value, setStaffAccName, 'Nombre')}
+                          />
+                        </div>
+                        <div className="form-group">
+                          <label>Correo Institucional:</label>
+                          <input
+                            type="email"
+                            required
+                            placeholder="doctor@vitalis.pe"
+                            value={staffAccEmail}
+                            onChange={(e) => setStaffAccEmail(e.target.value)}
+                          />
+                        </div>
+                      </div>
+                      <div className="form-row-2">
+                        <div className="form-group">
+                          <label>Contraseña Temporal (mín. 6 caracteres):</label>
+                          <input
+                            type="password"
+                            required
+                            minLength="6"
+                            placeholder="••••••••"
+                            value={staffAccPass}
+                            onChange={(e) => setStaffAccPass(e.target.value)}
+                          />
+                        </div>
+                        <div className="form-group">
+                          <label>Rol Institucional:</label>
+                          <select value={staffAccRole} onChange={(e) => setStaffAccRole(e.target.value)} className="role-select">
+                            <option value="doctor">Médico Especialista</option>
+                            <option value="admin">Dirección Médica (Admin)</option>
+                          </select>
+                        </div>
+                      </div>
+                      <button type="submit" className="btn-login-submit" disabled={savingAcc}>
+                        {savingAcc ? 'Creando acceso...' : 'Crear Cuenta Institucional'}
+                      </button>
+                    </form>
+
+                    <div className="staff-table-box">
+                      <div className="crud-box-header">
+                        <h3>Cuentas Institucionales Activas ({staffAccountsList.length})</h3>
+                        <button type="button" className="btn-refresh-mini" onClick={fetchRoleWorkspace}>
+                          <i className={`fas fa-sync-alt ${loadingStaff ? 'fa-spin' : ''}`}></i>
+                        </button>
+                      </div>
+                      <div className="staff-mini-list">
+                        {staffAccountsList.map((acc) => (
+                          <div key={acc.id} className="staff-mini-item">
+                            <div>
+                              <strong>{acc.name}</strong>
+                              <span>
+                                {acc.email} • <strong>{acc.role === 'admin' ? 'ADMIN' : 'MÉDICO'}</strong>
+                              </span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
                     </div>
-                    <div className="form-row-2">
-                      <div className="form-group">
-                        <label>Nombre Completo:</label>
-                        <input
-                          type="text"
-                          required
-                          placeholder="Ej. Dr. Carlos Ruiz"
-                          value={staffAccName}
-                          onChange={(e) => validateSafeInput(e.target.value, setStaffAccName, 'Nombre')}
-                        />
-                      </div>
-                      <div className="form-group">
-                        <label>Correo Institucional:</label>
-                        <input
-                          type="email"
-                          required
-                          placeholder="doctor@vitalis.pe"
-                          value={staffAccEmail}
-                          onChange={(e) => setStaffAccEmail(e.target.value)}
-                        />
-                      </div>
-                    </div>
-                    <div className="form-row-2">
-                      <div className="form-group">
-                        <label>Contraseña Temporal (mín. 6 caracteres):</label>
-                        <input
-                          type="password"
-                          required
-                          minLength="6"
-                          placeholder="••••••••"
-                          value={staffAccPass}
-                          onChange={(e) => setStaffAccPass(e.target.value)}
-                        />
-                      </div>
-                      <div className="form-group">
-                        <label>Rol Institucional:</label>
-                        <select value={staffAccRole} onChange={(e) => setStaffAccRole(e.target.value)} className="role-select">
-                          <option value="doctor">Médico Especialista</option>
-                          <option value="admin">Dirección Médica (Admin)</option>
-                        </select>
-                      </div>
-                    </div>
-                    <button type="submit" className="btn-login-submit" disabled={savingAcc}>
-                      {savingAcc ? 'Creando acceso...' : 'Crear Cuenta Institucional'}
-                    </button>
-                  </form>
+                  </div>
                 )}
               </>
             ) : currentUser.role === 'doctor' ? (

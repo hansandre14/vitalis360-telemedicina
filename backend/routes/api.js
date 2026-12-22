@@ -242,7 +242,18 @@ router.post(
   }
 );
 
-// Creación de cuentas administrativas o de médicos (SOLO Dirección Médica 'admin')
+// Creación y listado de cuentas administrativas o de médicos (SOLO Dirección Médica 'admin')
+router.get('/admin/users', verifyToken, authorizeRoles('admin'), async (req, res) => {
+  try {
+    const [rows] = await pool.execute(
+      "SELECT id, name, email, role, created_at FROM users WHERE role IN ('admin', 'doctor') ORDER BY id DESC"
+    );
+    res.status(200).json(rows);
+  } catch {
+    res.status(500).json({ error: 'No se pudieron consultar las cuentas institucionales.' });
+  }
+});
+
 router.post(
   '/admin/users',
   verifyToken,
